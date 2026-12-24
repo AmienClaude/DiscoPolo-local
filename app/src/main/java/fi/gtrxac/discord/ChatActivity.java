@@ -49,6 +49,7 @@ public class ChatActivity extends Activity implements GatewayListener {
     private long guildId;
     private long channelId;
     private String channelName;
+    private boolean isThread;
     private Vector messages;
     private Vector guildRoles;
     private MessageListAdapter adapter;
@@ -106,6 +107,7 @@ public class ChatActivity extends Activity implements GatewayListener {
         guildId = getIntent().getLongExtra("guildId", 0);
         channelId = getIntent().getLongExtra("channelId", 0);
         channelName = getIntent().getStringExtra("channelName");
+        isThread = getIntent().getBooleanExtra("isThread", false);
         Log.d(TAG, "Opening channel " + channelId + " in guild " + guildId +
             (channelName != null ? " (" + channelName + ")" : ""));
         if (channelName != null) {
@@ -867,6 +869,8 @@ public class ChatActivity extends Activity implements GatewayListener {
      * permissions could not be determined.
      */
     private long fetchMyPermissions() {
+        if (isThread) return -1; // TODO: fetch permissions from parent channel
+
         Channel channel = account.channelCache.getChannelByIDInGuild(guildId, channelId);
         if (channel.myPermissions != -1) return channel.myPermissions;
 

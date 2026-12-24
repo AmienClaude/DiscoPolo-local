@@ -152,5 +152,9 @@
     <string name="notification_guild">%1$s§218§%2$s: &quot;%3$s&quot;</string>
     <string name="notification_attachments_single">§229§1§230§</string>
     <string name="notification_attachments_multiple">§229§%1$d§231§</string>
+    <string name="threads">§283§</string>
+    <string name="view_threads">§284§</string>
+    <string name="active_threads">Active threads</string>
+    <string name="archived_threads">Older threads</string>
 
 </resources>

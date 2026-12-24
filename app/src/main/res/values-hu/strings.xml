@@ -152,5 +152,9 @@
     <string name="notification_guild">%1$s küldött egy üzenetet itt: %2$s: &quot;%3$s&quot;</string>
     <string name="notification_attachments_single">(1 csatolmány)</string>
     <string name="notification_attachments_multiple">(%1$d csatolmány)</string>
+    <string name="threads">Szálak</string>
+    <string name="view_threads">Szálak megnyitása</string>
+    <string name="active_threads">Active threads</string>
+    <string name="archived_threads">Older threads</string>
 
 </resources>

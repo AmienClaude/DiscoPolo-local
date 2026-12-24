@@ -22,7 +22,6 @@ public class Channel {
     public long id;
     protected String name;
     public int type;
-    public String parentId;
     public int position;
     public long lastMessageID;
     public int flags;
@@ -36,7 +35,6 @@ public class Channel {
         id = Long.parseLong(data.getString("id"));
         type = data.getInt("type", 0);
         setName(data.getString("name", null));
-        parentId = data.getString("parent_id", null);
         position = data.getInt("position", 0);
         flags = data.getInt("flags", 0);
 
@@ -296,6 +294,7 @@ public class Channel {
      * Whether clicking this channel can open a chat screen.
      */
     public boolean isMessageable() {
-        return type == TYPE_GUILD_TEXT || type == TYPE_GUILD_NEWS || type == TYPE_GUILD_VOICE;
+        // Forum type opens the thread list instead
+        return type == TYPE_GUILD_TEXT || type == TYPE_GUILD_NEWS || type == TYPE_GUILD_VOICE || type == TYPE_GUILD_FORUM;
     }
 }

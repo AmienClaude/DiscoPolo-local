@@ -152,5 +152,9 @@
     <string name="notification_guild">%1$s 發送咗條訊息喺 %2$s: &quot;%3$s&quot;</string>
     <string name="notification_attachments_single">（1嚿附件）</string>
     <string name="notification_attachments_multiple">（%1$d嚿附件）</string>
+    <string name="threads">串</string>
+    <string name="view_threads">睇串</string>
+    <string name="active_threads">Active threads</string>
+    <string name="archived_threads">Older threads</string>
 
 </resources>

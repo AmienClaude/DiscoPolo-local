@@ -13,6 +13,7 @@ import cc.nnproject.json.JSONObject;
 import fi.gtrxac.bluewap.http.HTTP;
 import fi.gtrxac.bluewap.http.StandardHTTP;
 import fi.gtrxac.discord.core.model.Channel;
+import fi.gtrxac.discord.core.model.ChannelThread;
 import fi.gtrxac.discord.core.model.DMChannel;
 import fi.gtrxac.discord.core.model.Guild;
 import fi.gtrxac.discord.core.model.GuildMember;
@@ -464,6 +465,22 @@ public class Account {
             roles = getGuildRoles(guild.id);
         }
         return getMyGuildMember(guild.id, roles);
+    }
+
+    /**
+     * Get a channel's threads. Returns a Vector of Thread.
+     */
+    public Vector getChannelThreads(long channelId) throws DiscordException {
+        JSONObject threadsJson = (JSONObject) fetchJSON("/channels/" + channelId + "/threads/search");
+        JSONArray threadsArrayJson = threadsJson.getArray("threads");
+        Vector threads = new Vector();
+
+        for (int i = threadsArrayJson.size() - 1; i >= 0; i--) {
+            JSONObject threadJson = threadsArrayJson.getObject(i);
+            threads.addElement(new ChannelThread(threadJson));
+        }
+
+        return threads;
     }
 
     /**

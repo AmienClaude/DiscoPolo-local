@@ -120,5 +120,9 @@
     <string name="notification_guild">%1$s sent a message in %2$s: &quot;%3$s&quot;</string>
     <string name="notification_attachments_single">(1 attachment)</string>
     <string name="notification_attachments_multiple">(%1$d attachments)</string>
+    <string name="threads">Threads</string>
+    <string name="view_threads">View threads</string>
+    <string name="active_threads">Active threads</string>
+    <string name="archived_threads">Older threads</string>
 
 </resources>

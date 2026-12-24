@@ -152,5 +152,9 @@
     <string name="notification_guild">%1$s がメッセージを送信しました %2$s: &quot;%3$s&quot;</string>
     <string name="notification_attachments_single">(1 添付ファイル)</string>
     <string name="notification_attachments_multiple">(%1$d 添付ファイル)</string>
+    <string name="threads">スレッド</string>
+    <string name="view_threads">スレッドを表示</string>
+    <string name="active_threads">Active threads</string>
+    <string name="archived_threads">Older threads</string>
 
 </resources>

@@ -7,6 +7,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.ContextMenu;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuInflater;
@@ -63,6 +64,8 @@ public class ChannelListActivity extends Activity implements GatewayListener {
         channelList = (ListView) findViewById(R.id.channelList);
         rows = new Vector();
 
+        registerForContextMenu(channelList);
+
         channelList.setAdapter(new ChannelListAdapter(this));
         channelList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
@@ -85,7 +88,8 @@ public class ChannelListActivity extends Activity implements GatewayListener {
 
                 Log.d(TAG, "Opening channel " + channel.id + " (" + channel.getRawName() + ")");
 
-                Intent intent = new Intent(ChannelListActivity.this, ChatActivity.class);
+                Intent intent = new Intent(ChannelListActivity.this,
+                    channel.type == Channel.TYPE_GUILD_FORUM ? ThreadListActivity.class : ChatActivity.class);
                 intent.putExtra("guildId", guildId);
                 intent.putExtra("channelId", channel.id);
                 intent.putExtra("channelName", channel.getNameForTitle());
@@ -291,6 +295,34 @@ public class ChannelListActivity extends Activity implements GatewayListener {
                 return true;
             default:
                 return super.onOptionsItemSelected(item);
+        }
+    }
+
+    public void onCreateContextMenu(ContextMenu menu, View v,
+        ContextMenu.ContextMenuInfo menuInfo) {
+        super.onCreateContextMenu(menu, v, menuInfo);
+        MenuInflater inflater = getMenuInflater();
+        inflater.inflate(R.menu.channel, menu);
+    }
+
+    public boolean onContextItemSelected(MenuItem item) {
+        AdapterView.AdapterContextMenuInfo info =
+            (AdapterView.AdapterContextMenuInfo) item.getMenuInfo();
+
+        switch (item.getItemId()) {
+            case R.id.channelViewThreads:
+                Row row = (Row) rows.elementAt(info.position);
+                if (row.category) return false;
+
+                Channel channel = row.channel;
+                Intent intent = new Intent(ChannelListActivity.this, ThreadListActivity.class);
+                intent.putExtra("guildId", guildId);
+                intent.putExtra("channelId", channel.id);
+                intent.putExtra("channelName", channel.getNameForTitle());
+                startActivity(intent);
+                return true;
+            default:
+                return super.onContextItemSelected(item);
         }
     }
 
