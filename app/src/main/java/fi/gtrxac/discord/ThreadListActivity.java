@@ -82,8 +82,11 @@ public class ThreadListActivity extends Activity implements GatewayListener {
                 Intent intent = new Intent(ThreadListActivity.this, ChatActivity.class);
                 intent.putExtra("guildId", guildId);
                 intent.putExtra("channelId", thread.id);
+                intent.putExtra("parentId", channelId);
                 intent.putExtra("channelName", thread.getNameForTitle());
                 intent.putExtra("isThread", true);
+                intent.putExtra("threadLocked", thread.locked);
+                intent.putExtra("threadArchived", thread.archived);
                 startActivity(intent);
             }
         });
@@ -121,7 +124,38 @@ public class ThreadListActivity extends Activity implements GatewayListener {
                         Log.d(TAG, "Subscribed to typing events for guild " + guildId);
                     }
 
-                    final Vector threads = account.getChannelThreads(channelId);
+                    Vector cachedThreads = account.channelCache.getThreads(channelId);
+                    final Vector threads;
+                    if (cachedThreads != null && !refresh) {
+                        threads = cachedThreads;
+                    }
+                    else {
+                        threads = account.getChannelThreads(channelId);
+                        account.channelCache.setThreads(channelId, threads);
+                    }
+
+                    // Threads inherit permissions from the parent channel
+                    try {
+                        Channel parent = account.channelCache.getChannelByIDInGuild(guildId, channelId);
+                        if (parent != null) {
+                            if (parent.myPermissions == -1) {
+                                Guild guild = account.getGuild(guildId);
+                                if (guild != null) {
+                                    GuildMember member = account.getMyGuildMember(guild);
+                                    parent.myPermissions = parent.computePermissions(
+                                        guildId, guild.getBasePermissions(member.roles),
+                                        member.roles, account.userId);
+                                }
+                            }
+                            for (int i = 0; i < threads.size(); i++) {
+                                ((ChannelThread) threads.elementAt(i)).myPermissions =
+                                    parent.myPermissions;
+                            }
+                        }
+                    }
+                    catch (Exception e) {
+                        Log.w(TAG, "Failed to compute thread permissions for channel " + channelId, e);
+                    }
 
                     runOnUiThread(new Runnable() {
                         @Override
@@ -167,7 +201,7 @@ public class ThreadListActivity extends Activity implements GatewayListener {
     }
 
     private void insert(Vector threads, String category) {
-        if (category != null) {
+        if (category != null && threads.size() > 0) {
             Row header = new Row();
             header.category = true;
             header.name = category;

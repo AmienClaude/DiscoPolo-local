@@ -21,9 +21,18 @@ import fi.gtrxac.discord.core.util.LRUCacheEntry;
 public class ChannelCache extends LRUCache {
     private static final String TAG = "ChannelCache";
     private static final int CACHE_SIZE = 100;
+    private final LRUCache threadCache = new LRUCache(CACHE_SIZE) {};
 
     public ChannelCache() {
         super(CACHE_SIZE);
+    }
+
+    public Vector getThreads(long channelId) {
+        return (Vector) threadCache.get(channelId);
+    }
+
+    public void setThreads(long channelId, Vector threads) {
+        threadCache.set(channelId, threads);
     }
 
     public void fromJSON(JSONArray data) {
@@ -57,7 +66,8 @@ public class ChannelCache extends LRUCache {
                     channel.type = channelData.getInt(1);
                     channel.setName(channelData.getString(2, null));
                     channel.lastMessageID = channelData.getLong(3, 0);
-                    channel.myPermissions = channelData.getLong(4, 0);
+                    channel.myPermissions = channelData.getLong(4, -1);
+                    if (channel.myPermissions == 0) channel.myPermissions = -1;
 
                     if (channelData.size() > 5) {
                         channel.overwrites = new Vector();

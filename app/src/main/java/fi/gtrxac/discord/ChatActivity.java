@@ -48,8 +48,11 @@ public class ChatActivity extends Activity implements GatewayListener {
     private Account account;
     private long guildId;
     private long channelId;
+    private long parentId;
     private String channelName;
     private boolean isThread;
+    private boolean threadLocked;
+    private boolean threadArchived;
     private Vector messages;
     private Vector guildRoles;
     private MessageListAdapter adapter;
@@ -106,10 +109,13 @@ public class ChatActivity extends Activity implements GatewayListener {
 
         guildId = getIntent().getLongExtra("guildId", 0);
         channelId = getIntent().getLongExtra("channelId", 0);
+        parentId = getIntent().getLongExtra("parentId", 0);
         channelName = getIntent().getStringExtra("channelName");
         isThread = getIntent().getBooleanExtra("isThread", false);
-        Log.d(TAG, "Opening channel " + channelId + " in guild " + guildId +
-            (channelName != null ? " (" + channelName + ")" : ""));
+        threadLocked = getIntent().getBooleanExtra("threadLocked", false);
+        threadArchived = getIntent().getBooleanExtra("threadArchived", false);
+        Log.d(TAG, "Opening " + (isThread ? "thread" : "channel") + " " + channelId +
+            " in guild " + guildId + (channelName != null ? " (" + channelName + ")" : ""));
         if (channelName != null) {
             setTitle(channelName);
             composer.setHint(getResources().getString(R.string.msg_composer_hint, channelName));
@@ -861,7 +867,16 @@ public class ChatActivity extends Activity implements GatewayListener {
      * Whether the current user can send messages in this channel.
      */
     private boolean canSend() {
-        return myPermissions == -1 || Permissions.has(myPermissions, Permissions.SEND_MESSAGES);
+        if (myPermissions == -1) return true;
+
+        if (isThread) {
+            if (threadLocked && !Permissions.has(myPermissions, Permissions.MANAGE_THREADS)) {
+                return false;
+            }
+            return Permissions.has(myPermissions, Permissions.SEND_MESSAGES_IN_THREADS);
+        }
+
+        return Permissions.has(myPermissions, Permissions.SEND_MESSAGES);
     }
 
     /**
@@ -869,22 +884,24 @@ public class ChatActivity extends Activity implements GatewayListener {
      * permissions could not be determined.
      */
     private long fetchMyPermissions() {
-        if (isThread) return -1; // TODO: fetch permissions from parent channel
-
-        Channel channel = account.channelCache.getChannelByIDInGuild(guildId, channelId);
+        // Threads inherit permissions from their parent channel, except that
+        // SEND_MESSAGES_IN_THREADS is used instead of SEND_MESSAGES.
+        long targetChannelId = isThread ? parentId : channelId;
+        Channel channel = account.channelCache.getChannelByIDInGuild(guildId, targetChannelId);
         if (channel.myPermissions != -1) return channel.myPermissions;
 
         try {
             Guild guild = account.getGuild(guildId);
             if (guild != null) {
                 GuildMember member = account.getMyGuildMember(guild);
-                channel.myPermissions = channel.computePermissions(guildId, member);
+                channel.myPermissions = channel.computePermissions(
+                    guildId, guild.getBasePermissions(member.roles), member.roles, account.userId);
                 return channel.myPermissions;
             }
         }
         catch (Exception e) {
-            Log.w(TAG, "Failed to calculate permissions for channel " + channelId +
-                " in guild " + guildId, e);
+            Log.w(TAG, "Failed to calculate permissions for " +
+                (isThread ? "thread " : "channel ") + channelId + " in guild " + guildId, e);
         }
 
         return -1;

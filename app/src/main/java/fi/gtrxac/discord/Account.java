@@ -463,6 +463,7 @@ public class Account {
         Vector roles = guild.roles;
         if (roles == null) {
             roles = getGuildRoles(guild.id);
+            guild.roles = roles;
         }
         return getMyGuildMember(guild.id, roles);
     }
@@ -472,14 +473,14 @@ public class Account {
      */
     public Vector getChannelThreads(long channelId) throws DiscordException {
         JSONObject threadsJson = (JSONObject) fetchJSON("/channels/" + channelId + "/threads/search");
-        JSONArray threadsArrayJson = threadsJson.getArray("threads");
         Vector threads = new Vector();
-
-        for (int i = threadsArrayJson.size() - 1; i >= 0; i--) {
-            JSONObject threadJson = threadsArrayJson.getObject(i);
-            threads.addElement(new ChannelThread(threadJson));
+        if (threadsJson.has("threads")) {
+            JSONArray threadsArrayJson = threadsJson.getArray("threads");
+            for (int i = threadsArrayJson.size() - 1; i >= 0; i--) {
+                JSONObject threadJson = threadsArrayJson.getObject(i);
+                threads.addElement(new ChannelThread(threadJson));
+            }
         }
-
         return threads;
     }
 

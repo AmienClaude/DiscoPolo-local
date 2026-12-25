@@ -58,6 +58,36 @@ public class Guild {
         return cdnUrl + "/icons/" + id + "/" + iconHash + ".png?size=" + size;
     }
 
+    /**
+     * Base permissions for a member: guild-level permissions (from
+     * /users/@me/guilds) when available, otherwise computed from @everyone
+     * and the member's roles.
+     */
+    public long getBasePermissions(Vector memberRoles) {
+        if (permissions != 0) return permissions;
+
+        long perms = 0;
+        if (roles != null) {
+            for (int i = 0; i < roles.size(); i++) {
+                Role role = (Role) roles.elementAt(i);
+                if (role.id == id) {
+                    perms = role.permissions;
+                    break;
+                }
+            }
+        }
+
+        if (memberRoles != null) {
+            for (int i = 0; i < memberRoles.size(); i++) {
+                Role role = (Role) memberRoles.elementAt(i);
+                if (role == null) continue;
+                perms |= role.permissions;
+            }
+        }
+
+        return perms;
+    }
+
     public JSONArray toJSON() {
         JSONArray result = new JSONArray();
         result.add(id);

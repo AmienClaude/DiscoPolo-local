@@ -171,7 +171,9 @@ public class ChannelListActivity extends Activity implements GatewayListener {
                                             (Channel) category.children.elementAt(j);
                                         if (channel.myPermissions != -1) continue;
                                         channel.myPermissions =
-                                            channel.computePermissions(guildId, member);
+                                            channel.computePermissions(guildId,
+                                                guild.getBasePermissions(member.roles),
+                                                member.roles, account.userId);
                                     }
                                 }
                             }
