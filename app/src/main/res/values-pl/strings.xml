@@ -152,9 +152,29 @@
     <string name="notification_guild">%1$s wysłał(-a) wiadomość na %2$s: &quot;%3$s&quot;</string>
     <string name="notification_attachments_single">(1 załącznik)</string>
     <string name="notification_attachments_multiple">(%1$d załączniki/ów)</string>
-    <string name="threads">Wątki</string>
-    <string name="view_threads">Wyświetl wątki</string>
-    <string name="active_threads">Active threads</string>
-    <string name="archived_threads">Older threads</string>
 
+    <string name="call_title">Rozmowa</string>
+    <string name="call_start">Zadzwoń</string>
+    <string name="call_join">Dołącz do głosowego</string>
+    <string name="call_answer">Odbierz</string>
+    <string name="call_decline">Odrzuć</string>
+    <string name="call_hang_up">Rozłącz</string>
+    <string name="call_mute">Wycisz</string>
+    <string name="call_unmute">Włącz mikrofon</string>
+    <string name="call_speaker">Głośnik</string>
+    <string name="call_earpiece">Słuchawka</string>
+    <string name="call_incoming">Połączenie przychodzące</string>
+    <string name="call_tap_to_answer">Dotknij, aby odebrać</string>
+    <string name="call_ongoing">Trwa rozmowa</string>
+    <string name="call_connecting">Łączenie…</string>
+    <string name="call_connected">Połączono</string>
+    <string name="call_disconnected">Rozłączono</string>
+    <string name="call_timeout">Serwer głosowy nie odpowiedział</string>
+    <string name="call_unsupported">To urządzenie nie obsługuje rozmów</string>
+    <string name="call_no_gateway">Do rozmów potrzebne jest aktywne połączenie z bramką (gateway)</string>
+    <string name="call_deafen">Wyłącz dźwięk</string>
+    <string name="call_undeafen">Włącz dźwięk</string>
+    <string name="call_reconnecting">Ponowne łączenie…</string>
+    <string name="call_on_hold">Wstrzymana</string>
+    <string name="call_lost">Utracono połączenie</string>
 </resources>

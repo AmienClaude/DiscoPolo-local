@@ -11,7 +11,10 @@ import android.text.ClipboardManager;
 import android.text.Editable;
 import android.text.Html;
 import android.text.TextWatcher;
+import android.content.Intent;
+import android.os.Build;
 import android.view.ContextMenu;
+import android.view.Menu;
 import android.view.MenuInflater;
 import android.view.MenuItem;
 import android.view.View;
@@ -35,6 +38,7 @@ import fi.gtrxac.discord.core.model.Guild;
 import fi.gtrxac.discord.core.model.GuildMember;
 import fi.gtrxac.discord.core.model.Message;
 import fi.gtrxac.discord.core.model.Permissions;
+import fi.gtrxac.discord.voice.CallActivity;
 
 /**
  * Message view for a channel or DM: reading (with pagination), clustering,
@@ -48,11 +52,7 @@ public class ChatActivity extends Activity implements GatewayListener {
     private Account account;
     private long guildId;
     private long channelId;
-    private long parentId;
     private String channelName;
-    private boolean isThread;
-    private boolean threadLocked;
-    private boolean threadArchived;
     private Vector messages;
     private Vector guildRoles;
     private MessageListAdapter adapter;
@@ -109,13 +109,9 @@ public class ChatActivity extends Activity implements GatewayListener {
 
         guildId = getIntent().getLongExtra("guildId", 0);
         channelId = getIntent().getLongExtra("channelId", 0);
-        parentId = getIntent().getLongExtra("parentId", 0);
         channelName = getIntent().getStringExtra("channelName");
-        isThread = getIntent().getBooleanExtra("isThread", false);
-        threadLocked = getIntent().getBooleanExtra("threadLocked", false);
-        threadArchived = getIntent().getBooleanExtra("threadArchived", false);
-        Log.d(TAG, "Opening " + (isThread ? "thread" : "channel") + " " + channelId +
-            " in guild " + guildId + (channelName != null ? " (" + channelName + ")" : ""));
+        Log.d(TAG, "Opening channel " + channelId + " in guild " + guildId +
+            (channelName != null ? " (" + channelName + ")" : ""));
         if (channelName != null) {
             setTitle(channelName);
             composer.setHint(getResources().getString(R.string.msg_composer_hint, channelName));
@@ -240,6 +236,36 @@ public class ChatActivity extends Activity implements GatewayListener {
         GatewayThread.removeListener(this);
         typingHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
+    }
+
+    @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        // Calls need Android 4.4
+        if (account == null || Build.VERSION.SDK_INT < 19) return false;
+
+        boolean voiceChannel = false;
+        if (guildId != 0) {
+            Channel channel = account.channelCache.getChannelByIDInGuild(guildId, channelId);
+            voiceChannel = channel != null && channel.type == Channel.TYPE_GUILD_VOICE;
+            if (!voiceChannel) return false;
+        }
+        MenuItem item = menu.add(voiceChannel ? R.string.call_join : R.string.call_start);
+        item.setIcon(android.R.drawable.ic_menu_call);
+        item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
+        final boolean ring = !voiceChannel;
+        item.setOnMenuItemClickListener(new MenuItem.OnMenuItemClickListener() {
+            public boolean onMenuItemClick(MenuItem clicked) {
+                Intent intent = new Intent(ChatActivity.this, CallActivity.class);
+                intent.putExtra("guildId", guildId);
+                intent.putExtra("channelId", channelId);
+                intent.putExtra("channelName", channelName);
+                intent.putExtra("join", true);
+                intent.putExtra("ring", ring);
+                startActivity(intent);
+                return true;
+            }
+        });
+        return true;
     }
 
     public void onGatewayConnected() {
@@ -867,16 +893,7 @@ public class ChatActivity extends Activity implements GatewayListener {
      * Whether the current user can send messages in this channel.
      */
     private boolean canSend() {
-        if (myPermissions == -1) return true;
-
-        if (isThread) {
-            if (threadLocked && !Permissions.has(myPermissions, Permissions.MANAGE_THREADS)) {
-                return false;
-            }
-            return Permissions.has(myPermissions, Permissions.SEND_MESSAGES_IN_THREADS);
-        }
-
-        return Permissions.has(myPermissions, Permissions.SEND_MESSAGES);
+        return myPermissions == -1 || Permissions.has(myPermissions, Permissions.SEND_MESSAGES);
     }
 
     /**
@@ -884,24 +901,20 @@ public class ChatActivity extends Activity implements GatewayListener {
      * permissions could not be determined.
      */
     private long fetchMyPermissions() {
-        // Threads inherit permissions from their parent channel, except that
-        // SEND_MESSAGES_IN_THREADS is used instead of SEND_MESSAGES.
-        long targetChannelId = isThread ? parentId : channelId;
-        Channel channel = account.channelCache.getChannelByIDInGuild(guildId, targetChannelId);
+        Channel channel = account.channelCache.getChannelByIDInGuild(guildId, channelId);
         if (channel.myPermissions != -1) return channel.myPermissions;
 
         try {
             Guild guild = account.getGuild(guildId);
             if (guild != null) {
                 GuildMember member = account.getMyGuildMember(guild);
-                channel.myPermissions = channel.computePermissions(
-                    guildId, guild.getBasePermissions(member.roles), member.roles, account.userId);
+                channel.myPermissions = channel.computePermissions(guildId, member);
                 return channel.myPermissions;
             }
         }
         catch (Exception e) {
-            Log.w(TAG, "Failed to calculate permissions for " +
-                (isThread ? "thread " : "channel ") + channelId + " in guild " + guildId, e);
+            Log.w(TAG, "Failed to calculate permissions for channel " + channelId +
+                " in guild " + guildId, e);
         }
 
         return -1;

@@ -11,6 +11,7 @@ import javax.microedition.io.SocketConnection;
 import cc.nnproject.json.JSON;
 import cc.nnproject.json.JSONArray;
 import cc.nnproject.json.JSONObject;
+import fi.gtrxac.discord.voice.CallManager;
 import tech.alicesworld.ModernConnector.ModernConnector;
 import tech.alicesworld.ModernConnector.WebSocketClient;
 
@@ -22,6 +23,8 @@ public class GatewayThread extends Thread {
     private static int reconnectAttempts;
     volatile boolean stop;
     volatile String stopMessage;
+    private volatile boolean ready;
+    private volatile boolean abandoned;
     private Account account;
     private HeartbeatThread hbThread;
     private SocketConnection sc;
@@ -260,7 +263,24 @@ public class GatewayThread extends Thread {
         }
     }
 
+    /** Whether the session is set up and can be sent commands. */
+    public boolean isReady() {
+        return ready && !stop && isAlive();
+    }
+
+    /**
+     * Close a connection that is presumably dead, without reconnecting or telling
+     * listeners. The caller starts the replacement. May block on the network.
+     */
+    public void abandon() {
+        abandoned = true;
+        stop = true;
+        disconnect();
+    }
+
     public void disconnected(String message) {
+        ready = false;
+        if (abandoned) return;
         Log.w(TAG, "Gateway disconnected: " + message);
 
         disconnect();
@@ -281,7 +301,8 @@ public class GatewayThread extends Thread {
                     catch (InterruptedException e) {
                         Log.w(TAG, "Gateway reconnect sleep interrupted", e);
                     }
-                    if (!stop && account.useGateway) {
+                    // Not if something else has already started a new gateway
+                    if (!stop && account.useGateway && account.gateway == GatewayThread.this) {
                         account.startGateway();
                     }
                 }
@@ -403,6 +424,11 @@ public class GatewayThread extends Thread {
                         events.add("READY");
                         events.add("CHANNEL_UNREAD_UPDATE");
                         events.add("PASSIVE_UPDATE_V2");
+                        events.add("VOICE_STATE_UPDATE");
+                        events.add("VOICE_SERVER_UPDATE");
+                        events.add("CALL_CREATE");
+                        events.add("CALL_UPDATE");
+                        events.add("CALL_DELETE");
 
                         JSONObject connData = new JSONObject();
                         connData.put("supported_events", events);
@@ -428,6 +454,18 @@ public class GatewayThread extends Thread {
                         boolean mentioned = account.unreadManager.onMessageCreate(data);
                         Notifications.onMessageCreate(account, data, mentioned);
                         notifyMessageCreate(data);
+                    }
+                    else if (op.equals("VOICE_STATE_UPDATE")) {
+                        CallManager.onVoiceStateUpdate(account, message.getObject("d"));
+                    }
+                    else if (op.equals("VOICE_SERVER_UPDATE")) {
+                        CallManager.onVoiceServerUpdate(account, message.getObject("d"));
+                    }
+                    else if (op.equals("CALL_CREATE") || op.equals("CALL_UPDATE")) {
+                        CallManager.onCall(account, message.getObject("d"));
+                    }
+                    else if (op.equals("CALL_DELETE")) {
+                        CallManager.onCallDelete(message.getObject("d"));
                     }
                     else if (op.equals("MESSAGE_UPDATE")) {
                         JSONObject data = message.getObject("d");
@@ -473,9 +511,11 @@ public class GatewayThread extends Thread {
                             }
                         }
                         Log.i(TAG, "Gateway READY for user " + account.getUserID());
+                        ready = true;
                         account.channelCache.onGatewayReady(data, account.getUserID());
                         account.unreadManager.updateReadStatesFromReady(data);
                         notifyReady(data);
+                        CallManager.onGatewayReady(account);
                     }
                     else if (op.equals("CHANNEL_UNREAD_UPDATE")) {
                         JSONObject data = message.getObject("d");

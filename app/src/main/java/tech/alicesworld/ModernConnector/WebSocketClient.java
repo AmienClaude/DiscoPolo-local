@@ -160,7 +160,7 @@ public class WebSocketClient {
         sendMessage(payload);
     }
 
-    public void sendMessage(byte[] payload) throws IOException {
+    public synchronized void sendMessage(byte[] payload) throws IOException {
 
         ByteArrayOutputStream frame = new ByteArrayOutputStream();
 
