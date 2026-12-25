@@ -1,0 +1,80 @@
+# Builds the voice library (libdave, Opus) for Android 4.4 and then a debug APK.
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get libdave
+        run: |
+          git clone https://github.com/discord/libdave "$RUNNER_TEMP/libdave"
+          cd "$RUNNER_TEMP/libdave"
+          git checkout b5463c443df74db75a713c775b09a847621e6d62
+          git submodule update --init --recursive
+          ./cpp/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          # no warnings-as-errors on 32 bit, no test framework, add Opus
+          sed -i 's/ -Werror//' cpp/CMakeLists.txt
+          manifest=cpp/vcpkg-alts/openssl_3/vcpkg.json
+          jq '.dependencies |= (map(select(. != "gtest")) + ["opus"])' $manifest > new.json
+          mv new.json $manifest
+
+      - name: Android NDK r25c (supports API 19)
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r25c
+
+      - name: Build libdiscofivoice.so
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          mkdir "$RUNNER_TEMP/triplets"
+          printf '%s\n' \
+            'set(VCPKG_TARGET_ARCHITECTURE arm)' \
+            'set(VCPKG_CRT_LINKAGE dynamic)' \
+            'set(VCPKG_LIBRARY_LINKAGE static)' \
+            'set(VCPKG_CMAKE_SYSTEM_NAME Android)' \
+            'set(VCPKG_CMAKE_SYSTEM_VERSION 19)' \
+            'set(VCPKG_MAKE_BUILD_TRIPLET "--host=armv7a-linux-androideabi")' \
+            'set(VCPKG_CMAKE_CONFIGURE_OPTIONS -DANDROID_ABI=armeabi-v7a -DANDROID_ARM_NEON=ON)' \
+            > "$RUNNER_TEMP/triplets/arm-android19.cmake"
+          cmake -S app/src/main/cpp -B "$RUNNER_TEMP/native" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLIBDAVE_DIR="$RUNNER_TEMP/libdave/cpp" \
+            -DCMAKE_TOOLCHAIN_FILE="$RUNNER_TEMP/libdave/cpp/vcpkg/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DVCPKG_MANIFEST_DIR="$RUNNER_TEMP/libdave/cpp/vcpkg-alts/openssl_3" \
+            -DVCPKG_OVERLAY_TRIPLETS="$RUNNER_TEMP/triplets" \
+            -DVCPKG_TARGET_TRIPLET=arm-android19 \
+            -DANDROID_ABI=armeabi-v7a \
+            -DANDROID_PLATFORM=android-19 \
+            -DANDROID_STL=c++_static
+          cmake --build "$RUNNER_TEMP/native" --target discofivoice -j"$(nproc)"
+          mkdir -p app/src/main/jniLibs/armeabi-v7a
+          "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip \
+            -o app/src/main/jniLibs/armeabi-v7a/libdiscofivoice.so \
+            "$RUNNER_TEMP/native/libdiscofivoice.so"
+
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-26" "build-tools;26.0.2" > /dev/null
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+
+      - name: Build APK
+        run: bash gradlew assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Discofi-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
