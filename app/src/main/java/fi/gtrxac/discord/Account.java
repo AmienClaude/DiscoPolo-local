@@ -13,7 +13,6 @@ import cc.nnproject.json.JSONObject;
 import fi.gtrxac.bluewap.http.HTTP;
 import fi.gtrxac.bluewap.http.StandardHTTP;
 import fi.gtrxac.discord.core.model.Channel;
-import fi.gtrxac.discord.core.model.ChannelThread;
 import fi.gtrxac.discord.core.model.DMChannel;
 import fi.gtrxac.discord.core.model.Guild;
 import fi.gtrxac.discord.core.model.GuildMember;
@@ -463,25 +462,8 @@ public class Account {
         Vector roles = guild.roles;
         if (roles == null) {
             roles = getGuildRoles(guild.id);
-            guild.roles = roles;
         }
         return getMyGuildMember(guild.id, roles);
-    }
-
-    /**
-     * Get a channel's threads. Returns a Vector of Thread.
-     */
-    public Vector getChannelThreads(long channelId) throws DiscordException {
-        JSONObject threadsJson = (JSONObject) fetchJSON("/channels/" + channelId + "/threads/search");
-        Vector threads = new Vector();
-        if (threadsJson.has("threads")) {
-            JSONArray threadsArrayJson = threadsJson.getArray("threads");
-            for (int i = threadsArrayJson.size() - 1; i >= 0; i--) {
-                JSONObject threadJson = threadsArrayJson.getObject(i);
-                threads.addElement(new ChannelThread(threadJson));
-            }
-        }
-        return threads;
     }
 
     /**
@@ -519,6 +501,34 @@ public class Account {
         return result;
     }
 
+    /** A request whose response body is not needed. */
+    public void request(String method, String route, JSONObject body) throws DiscordException {
+        try {
+            HTTP h = createApiRequest(method, route);
+            if (body != null) {
+                h.setHeader("Content-Type", "application/json");
+                h.setData(body.build());
+            }
+            int code = h.getResponseCode();
+            checkApiResponse(code, code < 300 ? "" : h.getResponseString());
+            h.close();
+        }
+        catch (DiscordException e) {
+            throw e;
+        }
+        catch (Exception e) {
+            throw new DiscordException(e);
+        }
+    }
+
+    public Message sendSticker(long channelId, String stickerId) throws DiscordException {
+        JSONObject body = new JSONObject();
+        JSONArray ids = new JSONArray();
+        ids.add(stickerId);
+        body.put("sticker_ids", ids);
+        return new Message((JSONObject) postJSON("/channels/" + channelId + "/messages", body));
+    }
+
     /**
      * Send a message to a channel. Returns the created message.
      */
@@ -550,6 +560,93 @@ public class Account {
         JSONObject created = (JSONObject) postJSON("/channels/" + channelId + "/messages", body);
         Log.d(TAG, "Message sent, ID " + created.getString("id", "?"));
         return new Message(created);
+    }
+
+    /** Upload a file and return the name under which the message can refer to it. */
+    private String upload(long channelId, byte[] data, String name, String type)
+        throws DiscordException {
+        JSONObject file = new JSONObject();
+        file.put("filename", name);
+        file.put("file_size", data.length);
+        file.put("id", "0");
+        JSONArray files = new JSONArray();
+        files.add(file);
+        JSONObject slotRequest = new JSONObject();
+        slotRequest.put("files", files);
+        JSONObject slot = ((JSONObject) postJSON("/channels/" + channelId + "/attachments",
+            slotRequest)).getArray("attachments").getObject(0);
+        try {
+            HTTP request = HTTP.createRequest("PUT", slot.getString("upload_url"));
+            request.setHeader("Content-Type", type);
+            request.setData(data);
+            int code = request.getResponseCode();
+            checkApiResponse(code, request.getResponseString());
+        }
+        catch (DiscordException e) {
+            throw e;
+        }
+        catch (Exception e) {
+            throw new DiscordException(e);
+        }
+        return slot.getString("upload_filename");
+    }
+
+    public Message sendFile(long channelId, byte[] data, String name, String type,
+        String content) throws DiscordException {
+        JSONObject attachment = new JSONObject();
+        attachment.put("id", "0");
+        attachment.put("filename", name);
+        attachment.put("uploaded_filename", upload(channelId, data, name, type));
+        JSONArray attachments = new JSONArray();
+        attachments.add(attachment);
+        JSONObject body = new JSONObject();
+        body.put("content", content);
+        body.put("attachments", attachments);
+        return new Message((JSONObject) postJSON("/channels/" + channelId + "/messages", body));
+    }
+
+    /** Upload an Ogg Opus recording and post it as a voice message. */
+    public Message sendVoiceMessage(long channelId, byte[] ogg, double seconds, byte[] waveform)
+        throws DiscordException {
+        JSONObject file = new JSONObject();
+        file.put("filename", "voice-message.ogg");
+        file.put("file_size", ogg.length);
+        file.put("id", "0");
+        JSONArray files = new JSONArray();
+        files.add(file);
+        JSONObject slotRequest = new JSONObject();
+        slotRequest.put("files", files);
+
+        JSONObject slot = ((JSONObject) postJSON("/channels/" + channelId + "/attachments",
+            slotRequest)).getArray("attachments").getObject(0);
+
+        try {
+            HTTP upload = HTTP.createRequest("PUT", slot.getString("upload_url"));
+            upload.setHeader("Content-Type", "audio/ogg");
+            upload.setData(ogg);
+            int code = upload.getResponseCode();
+            checkApiResponse(code, upload.getResponseString());
+        }
+        catch (DiscordException e) {
+            throw e;
+        }
+        catch (Exception e) {
+            throw new DiscordException(e);
+        }
+
+        JSONObject attachment = new JSONObject();
+        attachment.put("id", "0");
+        attachment.put("filename", "voice-message.ogg");
+        attachment.put("uploaded_filename", slot.getString("upload_filename"));
+        attachment.put("duration_secs", seconds);
+        attachment.put("waveform", Base64.encodeToString(waveform, false));
+        JSONArray attachments = new JSONArray();
+        attachments.add(attachment);
+
+        JSONObject body = new JSONObject();
+        body.put("flags", 8192);  // IS_VOICE_MESSAGE
+        body.put("attachments", attachments);
+        return new Message((JSONObject) postJSON("/channels/" + channelId + "/messages", body));
     }
 
     public void deleteMessage(Message message) throws DiscordException {

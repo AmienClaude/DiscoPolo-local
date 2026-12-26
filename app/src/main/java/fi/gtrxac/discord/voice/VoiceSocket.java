@@ -12,17 +12,17 @@ import java.security.SecureRandom;
  * Minimal WebSocket client for the voice gateway. Unlike the one used by the
  * main gateway, this supports binary frames and a request path.
  */
-class VoiceSocket {
-    static final int TEXT = 1;
+public class VoiceSocket {
+    public static final int TEXT = 1;
     static final int BINARY = 2;
     private static final int CLOSE = 8;
     private static final int PING = 9;
     private static final int PONG = 10;
     private static final int MAX_LENGTH = 1024 * 1024;
 
-    static class Message {
+    public static class Message {
         final int type;
-        final byte[] data;
+        public final byte[] data;
 
         Message(int type, byte[] data) {
             this.type = type;
@@ -45,13 +45,19 @@ class VoiceSocket {
     private final SecureRandom random = new SecureRandom();
 
     VoiceSocket(Socket socket, String host, String path) throws IOException {
+        this(socket, host, path, null);
+    }
+
+    public VoiceSocket(Socket socket, String host, String path, String origin)
+        throws IOException {
         this.socket = socket;
         in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
         out = socket.getOutputStream();
 
         out.write(("GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nUpgrade: websocket\r\n" +
             "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
-            "Sec-WebSocket-Version: 13\r\n\r\n").getBytes("US-ASCII"));
+            "Sec-WebSocket-Version: 13\r\n" +
+            (origin != null ? "Origin: " + origin + "\r\n" : "") + "\r\n").getBytes("US-ASCII"));
         out.flush();
 
         StringBuilder response = new StringBuilder();
@@ -65,7 +71,7 @@ class VoiceSocket {
         }
     }
 
-    synchronized void send(int type, byte[] payload) throws IOException {
+    public synchronized void send(int type, byte[] payload) throws IOException {
         ByteArrayOutputStream frame = new ByteArrayOutputStream();
         frame.write(0x80 | type);
         if (payload.length < 126) {
@@ -88,7 +94,7 @@ class VoiceSocket {
     }
 
     /** Next text or binary message. Only call from one thread. */
-    Message receive() throws IOException {
+    public Message receive() throws IOException {
         ByteArrayOutputStream message = new ByteArrayOutputStream();
         int type = 0;
 
@@ -121,7 +127,7 @@ class VoiceSocket {
         }
     }
 
-    void close() {
+    public void close() {
         try {
             socket.close();
         }

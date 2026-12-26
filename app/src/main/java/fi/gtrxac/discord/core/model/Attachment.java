@@ -29,6 +29,27 @@ public class Attachment {
     public boolean isVideo;
     // previewable gifs that can be played back as an animation
     public boolean animated;
+    // voice message (only those have a waveform)
+    public boolean isVoice;
+    public int seconds;
+
+    private boolean isSticker;
+
+    public static Attachment sticker(JSONObject data) {
+        int format = data.getInt("format_type", 1);
+        if (format == 3) return null;  // Lottie animations cannot be drawn
+        String url = "https://media.discordapp.net/stickers/" + data.getString("id") +
+            (format == 4 ? ".gif" : ".png");
+        JSONObject json = new JSONObject();
+        json.put("url", url);
+        json.put("proxy_url", url);
+        json.put("width", 160);
+        json.put("height", 160);
+        json.put("filename", data.getString("name", "sticker") + (format == 4 ? ".gif" : ".png"));
+        Attachment result = new Attachment(json);
+        result.isSticker = true;
+        return result;
+    }
 
     public Attachment(JSONObject data) {
         this(data, false);
@@ -53,6 +74,14 @@ public class Attachment {
 
         // Anything with dimensions can be rendered by the media proxy
         previewable = (proxyUrl != null && width > 0);
+
+        isVoice = data.getString("waveform", null) != null;
+        if (isVoice) {
+            try {
+                seconds = (int) Math.round(Double.parseDouble(data.getString("duration_secs", "0")));
+            }
+            catch (NumberFormatException e) {}
+        }
 
         animated = (isContentType("image/gif")) ||
             (filename != null && filename.toLowerCase().endsWith(".gif"));
@@ -101,6 +130,7 @@ public class Attachment {
 
     public String getPreviewUrl(int maxWidth) {
         if (!previewable) return null;
+        if (isSticker) return proxyUrl + "?size=160";
         if (animated) return appendQuery(proxyUrl, "format=gif" + getSizeParameters(maxWidth));
         return getStillPreviewUrl(maxWidth);
     }

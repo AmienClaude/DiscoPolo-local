@@ -422,6 +422,11 @@ public class GatewayThread extends Thread {
                         events.add("TYPING_START");
                         events.add("GUILD_MEMBERS_CHUNK");
                         events.add("READY");
+                        events.add("READY_SUPPLEMENTAL");
+                        events.add("PRESENCE_UPDATE");
+                        events.add("MESSAGE_REACTION_ADD");
+                        events.add("MESSAGE_REACTION_REMOVE");
+                        events.add("GUILD_MEMBER_LIST_UPDATE");
                         events.add("CHANNEL_UNREAD_UPDATE");
                         events.add("PASSIVE_UPDATE_V2");
                         events.add("VOICE_STATE_UPDATE");
@@ -429,6 +434,9 @@ public class GatewayThread extends Thread {
                         events.add("CALL_CREATE");
                         events.add("CALL_UPDATE");
                         events.add("CALL_DELETE");
+                        events.add("STREAM_CREATE");
+                        events.add("STREAM_SERVER_UPDATE");
+                        events.add("STREAM_DELETE");
 
                         JSONObject connData = new JSONObject();
                         connData.put("supported_events", events);
@@ -464,6 +472,10 @@ public class GatewayThread extends Thread {
                     else if (op.equals("CALL_CREATE") || op.equals("CALL_UPDATE")) {
                         CallManager.onCall(account, message.getObject("d"));
                     }
+                    else if (op.equals("STREAM_CREATE") || op.equals("STREAM_SERVER_UPDATE") ||
+                        op.equals("STREAM_DELETE")) {
+                        CallManager.onStream(account, op, message.getObject("d"));
+                    }
                     else if (op.equals("CALL_DELETE")) {
                         CallManager.onCallDelete(message.getObject("d"));
                     }
@@ -490,6 +502,7 @@ public class GatewayThread extends Thread {
                     }
                     else if (op.equals("PRESENCE_UPDATE")) {
                         JSONObject data = message.getObject("d");
+                        Social.onPresence(data);
                         notifyPresenceUpdate(data);
                     }
                     else if (op.equals("READY")) {
@@ -513,9 +526,17 @@ public class GatewayThread extends Thread {
                         Log.i(TAG, "Gateway READY for user " + account.getUserID());
                         ready = true;
                         account.channelCache.onGatewayReady(data, account.getUserID());
+                        Social.onReady(data);
                         account.unreadManager.updateReadStatesFromReady(data);
                         notifyReady(data);
                         CallManager.onGatewayReady(account);
+                    }
+                    else if (op.startsWith("MESSAGE_REACTION_") ||
+                        op.equals("GUILD_MEMBER_LIST_UPDATE")) {
+                        Live.dispatch(op, message.getObject("d"));
+                    }
+                    else if (op.equals("READY_SUPPLEMENTAL")) {
+                        Social.onReadySupplemental(message.getObject("d"));
                     }
                     else if (op.equals("CHANNEL_UNREAD_UPDATE")) {
                         JSONObject data = message.getObject("d");

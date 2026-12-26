@@ -94,6 +94,11 @@ public class LoginActivity extends Activity {
 
         initPasswordLoginComponents();
         initTokenLoginComponents();
+        findViewById(R.id.qrLoginButton).setOnClickListener(new OnClickListener() {
+            public void onClick(View v) {
+                startActivity(new Intent(LoginActivity.this, QrLoginActivity.class));
+            }
+        });
     }
 
     private void initPasswordLoginComponents() {

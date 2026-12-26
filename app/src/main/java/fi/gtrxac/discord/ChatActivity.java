@@ -24,6 +24,7 @@ import android.widget.AdapterView;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageButton;
+import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -37,8 +38,11 @@ import fi.gtrxac.discord.core.model.Channel;
 import fi.gtrxac.discord.core.model.Guild;
 import fi.gtrxac.discord.core.model.GuildMember;
 import fi.gtrxac.discord.core.model.Message;
+import fi.gtrxac.discord.core.model.Reaction;
 import fi.gtrxac.discord.core.model.Permissions;
 import fi.gtrxac.discord.voice.CallActivity;
+import fi.gtrxac.discord.voice.VoicePlayer;
+import fi.gtrxac.discord.voice.VoiceRecorder;
 
 /**
  * Message view for a channel or DM: reading (with pagination), clustering,
@@ -76,6 +80,9 @@ public class ChatActivity extends Activity implements GatewayListener {
 
     private Message activeReply;
     private Message activeEdit;
+    private VoiceRecorder recorder;
+    private ExpressionPanel expressions;
+    private Button micButton;
 
     public void onCreate(Bundle savedInstanceState) {
         Theme.load(this);
@@ -128,6 +135,72 @@ public class ChatActivity extends Activity implements GatewayListener {
             }
         });
 
+        findViewById(R.id.gifButton).setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (!canSend() || activeEdit != null) return;
+                startActivityForResult(
+                    new Intent(ChatActivity.this, GifPickerActivity.class), 1);
+            }
+        });
+
+        micButton = (Button) findViewById(R.id.micButton);
+        // recording and playback need the native library (Android 4.4+)
+        if (Build.VERSION.SDK_INT < 19) micButton.setVisibility(View.GONE);
+        micButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                toggleRecording();
+            }
+        });
+
+        if (Settings.lightTheme) composer.setBackgroundResource(android.R.drawable.edit_text);
+        updateSendButton();
+
+        expressions = new ExpressionPanel((LinearLayout) findViewById(R.id.expressionPanel),
+            account, guildId, new ExpressionPanel.Listener() {
+                public void onEmoji(String text) {
+                    if (!composer.isEnabled()) return;
+                    int at = Math.max(composer.getSelectionStart(), 0);
+                    composer.getText().insert(at, text);
+                }
+
+                public void onSticker(final String id) {
+                    if (!canSend()) return;
+                    sendInBackground(new Sender() {
+                        public Message send() throws DiscordException {
+                            return account.sendSticker(channelId, id);
+                        }
+                    });
+                }
+
+                public void onGif() {
+                    findViewById(R.id.gifButton).performClick();
+                }
+            });
+        findViewById(R.id.attachButton).setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (!canSend()) return;
+                Intent pick = new Intent(Intent.ACTION_GET_CONTENT).setType("*/*");
+                startActivityForResult(Intent.createChooser(pick, "Wybierz plik"), PICK_FILE);
+            }
+        });
+        findViewById(R.id.emojiButton).setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (expressions.isOpen()) {
+                    expressions.close();
+                    return;
+                }
+                ((android.view.inputmethod.InputMethodManager)
+                    getSystemService(INPUT_METHOD_SERVICE))
+                    .hideSoftInputFromWindow(composer.getWindowToken(), 0);
+                expressions.open();
+            }
+        });
+        composer.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                expressions.close();
+            }
+        });
+
         composer.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
             }
@@ -136,6 +209,7 @@ public class ChatActivity extends Activity implements GatewayListener {
             }
 
             public void afterTextChanged(Editable s) {
+                updateSendButton();
                 if (!canSend()) return;
                 if (!Settings.sendTyping || s.length() == 0) return;
 
@@ -210,6 +284,7 @@ public class ChatActivity extends Activity implements GatewayListener {
         if (messages == null) return;
 
         GatewayThread.addListener(this);
+        Live.reactions = reactionListener;
         Notifications.setOpenChannel(channelId);
         Notifications.clear(channelId);
         account.unreadManager.clearMentions(channelId);
@@ -221,12 +296,22 @@ public class ChatActivity extends Activity implements GatewayListener {
     @Override
     protected void onPause() {
         GatewayThread.removeListener(this);
+        Live.reactions = null;
         Notifications.clearOpenChannel(channelId);
 
         if (account != null) {
             account.unreadManager.save();
             Settings.save(this);
         }
+
+        // leaving the chat discards an unfinished recording
+        if (recorder != null) {
+            recorder.stop();
+            recorder = null;
+            micButton.setBackgroundResource(R.drawable.btn_mic);
+            updateSendButton();
+        }
+        VoicePlayer.stop();
 
         super.onPause();
     }
@@ -240,14 +325,29 @@ public class ChatActivity extends Activity implements GatewayListener {
 
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
+        if (account == null) return false;
+        addScreenItem(menu, "Przypi\u0119te wiadomo\u015bci", PinsActivity.class);
+        boolean group = false;
+        try {
+            for (Object dm : account.dmChannelsAvailable() ?
+                account.getDmChannels(false) : new java.util.Vector()) {
+                fi.gtrxac.discord.core.model.DMChannel channel =
+                    (fi.gtrxac.discord.core.model.DMChannel) dm;
+                if (channel.id == channelId) group = channel.isGroup;
+            }
+        }
+        catch (DiscordException e) {
+            Log.w(TAG, "No DM list", e);
+        }
+        if (guildId != 0 || group) addScreenItem(menu, "Cz\u0142onkowie", MembersActivity.class);
         // Calls need Android 4.4
-        if (account == null || Build.VERSION.SDK_INT < 19) return false;
+        if (Build.VERSION.SDK_INT < 19) return true;
 
         boolean voiceChannel = false;
         if (guildId != 0) {
             Channel channel = account.channelCache.getChannelByIDInGuild(guildId, channelId);
             voiceChannel = channel != null && channel.type == Channel.TYPE_GUILD_VOICE;
-            if (!voiceChannel) return false;
+            if (!voiceChannel) return true;
         }
         MenuItem item = menu.add(voiceChannel ? R.string.call_join : R.string.call_start);
         item.setIcon(android.R.drawable.ic_menu_call);
@@ -493,6 +593,9 @@ public class ChatActivity extends Activity implements GatewayListener {
         AdapterView.AdapterContextMenuInfo info = (AdapterView.AdapterContextMenuInfo) menuInfo;
         Message message = (Message) messageList.getItemAtPosition(info.position);
         if (message.isForwarded) menu.findItem(R.id.messageEdit).setVisible(false);
+        menu.findItem(R.id.messagePin).setTitle(message.pinned ? "Odepnij" : "Przypnij");
+        menu.findItem(R.id.messagePin).setVisible(guildId == 0 || (myPermissions != -1 &&
+            Permissions.has(myPermissions, Permissions.MANAGE_MESSAGES)));
         try {
             if (message.author.id != account.getUserID()) {
                 menu.findItem(R.id.messageEdit).setVisible(false);
@@ -513,6 +616,12 @@ public class ChatActivity extends Activity implements GatewayListener {
         final String name = author.nickname != null ? author.nickname : author.name;
 
         switch (item.getItemId()) {
+            case R.id.messageReact:
+                chooseReaction(message);
+                return true;
+            case R.id.messagePin:
+                setPinned(message, !message.pinned);
+                return true;
             case R.id.messageReply:
                 if (!canSend()) {
                     Toast.makeText(ChatActivity.this, R.string.no_send_permission,
@@ -935,12 +1044,167 @@ public class ChatActivity extends Activity implements GatewayListener {
         }
     }
 
+    /** Like Discord: the microphone gives way to the send button once there is text. */
+    private void updateSendButton() {
+        if (Build.VERSION.SDK_INT < 19) return;
+        boolean send = composer.length() > 0 && recorder == null;
+        sendButton.setVisibility(send ? View.VISIBLE : View.GONE);
+        micButton.setVisibility(send ? View.GONE : View.VISIBLE);
+    }
+
+    private static final int PICK_FILE = 77;
+    private static final int MAX_FILE = 10 * 1024 * 1024;
+
+    private void sendPickedFile(final android.net.Uri uri) {
+        String found = uri.getLastPathSegment();
+        android.database.Cursor cursor = getContentResolver().query(uri,
+            new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null);
+        if (cursor != null) {
+            if (cursor.moveToFirst() && cursor.getString(0) != null) found = cursor.getString(0);
+            cursor.close();
+        }
+        final String name = found != null ? found : "plik";
+        final String type = getContentResolver().getType(uri);
+        // The text being written goes along as the caption
+        final String caption = expressions.encode(composer.getText().toString().trim());
+
+        new android.app.AlertDialog.Builder(this).setMessage("Wys\u0142a\u0107 " + name + "?")
+            .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int which) {
+                    composer.setText("");
+                    sendInBackground(new Sender() {
+                        public Message send() throws DiscordException {
+                            try {
+                                java.io.InputStream in = getContentResolver().openInputStream(uri);
+                                java.io.ByteArrayOutputStream bytes =
+                                    new java.io.ByteArrayOutputStream();
+                                byte[] buffer = new byte[16384];
+                                int length;
+                                while ((length = in.read(buffer)) != -1) {
+                                    bytes.write(buffer, 0, length);
+                                    if (bytes.size() > MAX_FILE) {
+                                        in.close();
+                                        throw new DiscordException("Plik przekracza 10 MB");
+                                    }
+                                }
+                                in.close();
+                                return account.sendFile(channelId, bytes.toByteArray(), name,
+                                    type != null ? type : "application/octet-stream", caption);
+                            }
+                            catch (java.io.IOException e) {
+                                throw new DiscordException(e);
+                            }
+                        }
+                    });
+                }
+            }).setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private final Live.Listener reactionListener = new Live.Listener() {
+        public void onEvent(final String type, final JSONObject data) {
+            if (!Long.toString(channelId).equals(data.getString("channel_id", null))) return;
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        long id = Long.parseLong(data.getString("message_id"));
+                        boolean mine = Long.toString(account.getUserID())
+                            .equals(data.getString("user_id", null));
+                        for (int i = 0; i < messages.size(); i++) {
+                            Message message = (Message) messages.elementAt(i);
+                            if (message.id != id) continue;
+                            message.react(new Reaction(data.getObject("emoji")),
+                                type.equals("MESSAGE_REACTION_ADD") ? 1 : -1, mine);
+                            ((android.widget.BaseAdapter) messageList.getAdapter())
+                                .notifyDataSetChanged();
+                        }
+                    }
+                    catch (Exception e) {
+                        Log.w(TAG, "Could not apply reaction", e);
+                    }
+                }
+            });
+        }
+    };
+
+    private void chooseReaction(final Message message) {
+        final java.util.Vector<Reaction> choices = new java.util.Vector<>();
+        String[] common = {"\uD83D\uDC4D", "\u2764\uFE0F", "\uD83D\uDE02", "\uD83D\uDE2E",
+            "\uD83D\uDE22", "\uD83D\uDD25", "\uD83D\uDC4E", "\uD83C\uDF89", "\u2705", "\uD83D\uDC80"};
+        for (String emoji : common) {
+            JSONObject json = new JSONObject();
+            json.put("name", emoji);
+            choices.add(new Reaction(json));
+        }
+        if (guildId != 0 && Social.emojis(guildId) != null) {
+            for (Social.Expression e : Social.emojis(guildId)) {
+                if (e.animated && !Social.nitro) continue;
+                JSONObject json = new JSONObject();
+                json.put("name", e.name);
+                json.put("id", e.id);
+                choices.add(new Reaction(json));
+            }
+        }
+        String[] names = new String[choices.size()];
+        for (int i = 0; i < names.length; i++) {
+            Reaction r = choices.get(i);
+            names[i] = r.id == null ? r.name : ":" + r.name + ":";
+        }
+        new android.app.AlertDialog.Builder(this).setItems(names,
+            new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int which) {
+                    Reactions.toggle(ChatActivity.this, account, message, choices.get(which),
+                        true, (android.widget.BaseAdapter) messageList.getAdapter());
+                }
+            }).show();
+    }
+
+    private void setPinned(final Message message, final boolean pinned) {
+        new Thread() {
+            public void run() {
+                try {
+                    account.request(pinned ? "PUT" : "DELETE",
+                        "/channels/" + channelId + "/pins/" + message.id, null);
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            message.pinned = pinned;
+                            Toast.makeText(ChatActivity.this, pinned ? "Przypi\u0119to" :
+                                "Odpi\u0119to", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+                catch (final DiscordException e) {
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            if (!isFinishing()) e.show(ChatActivity.this);
+                        }
+                    });
+                }
+            }
+        }.start();
+    }
+
+    private void addScreenItem(Menu menu, String title, final Class<?> screen) {
+        menu.add(title).setOnMenuItemClickListener(new MenuItem.OnMenuItemClickListener() {
+            public boolean onMenuItemClick(MenuItem item) {
+                startActivity(new Intent(ChatActivity.this, screen)
+                    .putExtra("guildId", guildId).putExtra("channelId", channelId));
+                return true;
+            }
+        });
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (expressions != null && expressions.isOpen()) expressions.close();
+        else super.onBackPressed();
+    }
+
     private void sendMessage() {
         if (sending) return;
         if (!canSend()) return;
 
         final Context c = this;
-        final String text = composer.getText().toString().trim();
+        final String text = expressions.encode(composer.getText().toString().trim());
         if (text.length() == 0) return;
 
         Log.d(TAG, "Sending message to channel " + channelId + " (" + text.length() +
@@ -992,6 +1256,102 @@ public class ChatActivity extends Activity implements GatewayListener {
                             if (isFinishing()) return;
                             showProgress(false);
 
+                            e.show(c);
+                        }
+                    });
+                }
+            }
+        }.start();
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request == PICK_FILE) {
+            if (result == RESULT_OK && data != null && data.getData() != null) sendPickedFile(data.getData());
+            return;
+        }
+        super.onActivityResult(request, result, data);
+        if (request != 1 || result != RESULT_OK || data == null) return;
+        final String url = data.getStringExtra("url");
+        if (url == null || !canSend()) return;
+        sendInBackground(new Sender() {
+            public Message send() throws DiscordException {
+                return account.sendMessage(channelId, url, null, false);
+            }
+        });
+    }
+
+    private void toggleRecording() {
+        if (recorder == null) {
+            if (!canSend() || sending || activeEdit != null) return;
+            if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(
+                    android.Manifest.permission.RECORD_AUDIO)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(
+                    new String[] {android.Manifest.permission.RECORD_AUDIO}, 2);
+                return;
+            }
+            VoiceRecorder started = new VoiceRecorder();
+            if (!started.start()) {
+                android.widget.Toast.makeText(this, "Mikrofon niedost\u0119pny",
+                    android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            recorder = started;
+            micButton.setBackgroundResource(R.drawable.btn_stop);
+            updateSendButton();
+            return;
+        }
+
+        final VoiceRecorder done = recorder;
+        recorder = null;
+        micButton.setBackgroundResource(R.drawable.btn_mic);
+            updateSendButton();
+        done.stop();
+        if (done.ogg == null) return;
+        sendInBackground(new Sender() {
+            public Message send() throws DiscordException {
+                return account.sendVoiceMessage(channelId, done.ogg, done.seconds,
+                    done.waveform);
+            }
+        });
+    }
+
+    private interface Sender {
+        Message send() throws DiscordException;
+    }
+
+    /** Send a GIF or voice message without touching the text being written. */
+    private void sendInBackground(final Sender sender) {
+        final Context c = this;
+        showProgress(true);
+        new Thread() {
+            @Override
+            public void run() {
+                try {
+                    final Message created = sender.send();
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            if (isFinishing()) return;
+                            showProgress(false);
+                            // the gateway may have added it already
+                            for (int i = 0; i < messages.size(); i++) {
+                                if (((Message) messages.elementAt(i)).id == created.id) return;
+                            }
+                            if (!haveNewest) return;
+                            messages.add(created);
+                            cluster();
+                            adapter.notifyDataSetChanged();
+                            messageList.setSelection(messages.size() - 1);
+                        }
+                    });
+                }
+                catch (final DiscordException e) {
+                    Log.e(TAG, "Failed to send to channel " + channelId, e);
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            if (isFinishing()) return;
+                            showProgress(false);
                             e.show(c);
                         }
                     });

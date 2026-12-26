@@ -1,188 +1,972 @@
 package fi.gtrxac.discord;
 
-import android.app.TabActivity;
-import android.content.Context;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.Log;
-import android.view.Menu;
-import android.view.MenuInflater;
-import android.view.MenuItem;
+import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.TabHost;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.util.ArrayList;
 import java.util.Vector;
 
+import cc.nnproject.json.JSONArray;
 import cc.nnproject.json.JSONObject;
 import fi.gtrxac.discord.core.model.Channel;
+import fi.gtrxac.discord.core.model.ChannelCategory;
 import fi.gtrxac.discord.core.model.DMChannel;
 import fi.gtrxac.discord.core.model.Guild;
 import fi.gtrxac.discord.core.model.Message;
+import fi.gtrxac.discord.core.model.User;
 
-public class MainActivity extends TabActivity implements GatewayListener {
+/**
+ * Main screen in the style of the old Discord app: server rail and channels, with a bottom bar
+ * for friends, search, mentions and the user's own page.
+ */
+public class MainActivity extends Activity implements GatewayListener {
     private static final String TAG = "MainActivity";
-    private static final int TAB_GUILDS = 0;
-    private static final int TAB_DMS = 1;
-    private static final int TAB_INBOX = 2;
+    private static final int HOME = 0, FRIENDS = 1, SEARCH = 2, MENTIONS = 3, YOU = 4;
+    private static final int[] ICONS = {R.drawable.nav_home, R.drawable.nav_friends,
+        R.drawable.nav_search, R.drawable.nav_mentions, R.drawable.nav_you};
 
-    private ListView guildList;
-    private ListView dmChannelList;
-    private ListView inboxList;
-    private boolean dmChannelsLoaded = false;
-    private boolean inboxLoaded = false;
+    private Account account;
+    private int tab = HOME;
+    private long guildId;  // 0 = direct messages
+    private FrameLayout content;
+    private TextView title;
+    private ProgressBar progress;
+    private final ImageView[] navigation = new ImageView[ICONS.length];
 
     private Vector<Guild> guilds = new Vector<>();
-    private Vector<DMChannel> dmChannels = new Vector<>();
-    private Vector<Message> inbox = new Vector<>();
-    private final ArrayList<Boolean> guildUnread = new ArrayList<>();
-    private final ArrayList<Boolean> dmChannelUnread = new ArrayList<>();
-    private final ArrayList<Integer> guildMentions = new ArrayList<>();
-    private final ArrayList<Integer> dmChannelMentions = new ArrayList<>();
+    private Vector<DMChannel> dms = new Vector<>();
+    private ListView rail;
+    private ListView list;
+    private final Vector<Item> items = new Vector<>();
+    private JSONArray relationships;
+    private int friendFilter;
 
-    public void onCreate(Bundle savedInstanceState) {
-        final Context context = this;
+    /** One row of the channel list, DM list or search results. */
+    private static class Item {
+        String header;
+        Channel channel;
+        DMChannel dm;
+        Guild guild;
+        long guildId;
+    }
 
+    public void onCreate(Bundle state) {
         Settings.load(this);
         Theme.load(this);
+        super.onCreate(state);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-        super.onCreate(savedInstanceState);
-        this.requestWindowFeature(Window.FEATURE_PROGRESS);
-        setContentView(R.layout.activity_main);
-
-        final Account acc = Accounts.getActive();
-
-        if (acc == null) {
-            Log.i(TAG, "No active account, going to account list");
+        account = Accounts.getActive();
+        if (account == null) {
             goToLoginScreen();
             return;
         }
+        if (!account.gatewayActive()) account.startGateway();
+        if (state != null) {
+            tab = state.getInt("tab");
+            guildId = state.getLong("guild");
+        }
 
-        Log.d(TAG, "Active account: user " + acc.userId + ", gateway active=" +
-            acc.gatewayActive());
+        LinearLayout root = Ui.column(this);
 
-        if (!acc.gatewayActive()) {
-            acc.startGateway();
+        LinearLayout header = Ui.row(this);
+        header.setBackgroundColor(Settings.lightTheme ? 0xffffffff : 0xff000000);
+        title = Ui.label(this, "", 18, Ui.text());
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setPadding(dp(16), dp(14), dp(8), dp(14));
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        progress.setVisibility(View.GONE);
+        header.addView(progress);
+        TextView more = Ui.label(this, "\u22ee", 22, Ui.text());
+        more.setPadding(dp(18), dp(10), dp(18), dp(10));
+        more.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showMenu();
+            }
+        });
+        header.addView(more);
+        root.addView(header);
+
+        content = new FrameLayout(this);
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        LinearLayout bar = Ui.row(this);
+        bar.setBackgroundColor(Ui.bar());
+        for (int i = 0; i < ICONS.length; i++) {
+            final int target = i;
+            navigation[i] = new ImageView(this);
+            navigation[i].setImageResource(ICONS[i]);
+            navigation[i].setPadding(0, dp(13), 0, dp(13));
+            if (Settings.lightTheme) navigation[i].setColorFilter(0xff313338);
+            navigation[i].setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    show(target);
+                }
+            });
+            bar.addView(navigation[i], new LinearLayout.LayoutParams(0, dp(52), 1));
+        }
+        root.addView(bar);
+        setContentView(root);
+
+        show(tab);
+        loadServers(false);
+        openNotificationChannel(getIntent());
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putInt("tab", tab);
+        state.putLong("guild", guildId);
+    }
+
+    private int dp(int value) {
+        return Ui.dp(this, value);
+    }
+
+    private void show(int target) {
+        tab = target;
+        for (int i = 0; i < navigation.length; i++) {
+            navigation[i].setAlpha(i == tab ? 255 : 110);
+        }
+        content.removeAllViews();
+        rail = list = null;
+        items.clear();
+
+        if (tab == HOME) showHome();
+        else if (tab == FRIENDS) showFriends();
+        else if (tab == SEARCH) showSearch();
+        else if (tab == MENTIONS) showMentions();
+        else showYou();
+    }
+
+    // Home: server rail and channels
+
+    private void showHome() {
+        LinearLayout row = new LinearLayout(this);
+
+        rail = new ListView(this);
+        rail.setDivider(null);
+        rail.setVerticalScrollBarEnabled(false);
+        rail.setBackgroundColor(Ui.rail());
+        rail.setAdapter(new RailAdapter());
+        rail.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                guildId = position == 0 ? 0 : guilds.elementAt(position - 1).id;
+                ((BaseAdapter) rail.getAdapter()).notifyDataSetChanged();
+                showChannels(false);
+            }
+        });
+        row.addView(rail, new LinearLayout.LayoutParams(dp(68), -1));
+
+        list = itemList();
+        row.addView(list, new LinearLayout.LayoutParams(0, -1, 1));
+        content.addView(row);
+        showChannels(false);
+    }
+
+    private ListView itemList() {
+        ListView view = new ListView(this);
+        view.setDivider(null);
+        view.setAdapter(new ItemAdapter());
+        view.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> parent, View row, int position, long id) {
+                open(items.elementAt(position));
+            }
+        });
+        view.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            public boolean onItemLongClick(AdapterView<?> parent, View row, int position, long id) {
+                DMChannel dm = items.elementAt(position).dm;
+                if (dm == null || dm.isGroup) return false;
+                openProfile(dm.iconID);
+                return true;
+            }
+        });
+        return view;
+    }
+
+    private void open(Item item) {
+        if (item.header != null) return;
+
+        if (item.guild != null) {
+            guildId = item.guild.id;
+            show(HOME);
+            return;
+        }
+        Channel channel = item.dm != null ? item.dm : item.channel;
+        if (!channel.isMessageable()) {
+            toast("Ten typ kana\u0142u nie jest jeszcze obs\u0142ugiwany");
+            return;
+        }
+        if (item.dm != null) account.unreadManager.markRead(item.dm);
+        else account.unreadManager.markRead(channel);
+        Settings.save(this);
+        openChat(item.guildId, channel.id, channel.getNameForTitle());
+    }
+
+    private void openChat(long guild, long channel, String name) {
+        Intent intent = new Intent(this, ChatActivity.class);
+        intent.putExtra("guildId", guild);
+        intent.putExtra("channelId", channel);
+        intent.putExtra("channelName", name);
+        startActivity(intent);
+    }
+
+    private void openProfile(long userId) {
+        startActivity(new Intent(this, ProfileActivity.class).putExtra("userId", userId));
+    }
+
+    private void showChannels(final boolean refresh) {
+        if (tab != HOME) return;
+        items.clear();
+        refreshList();
+
+        if (guildId == 0) {
+            title.setText("Prywatne wiadomo\u015bci");
+            for (int i = 0; i < dms.size(); i++) {
+                Item item = new Item();
+                item.dm = dms.elementAt(i);
+                items.add(item);
+            }
+            refreshList();
+            return;
         }
 
         try {
-            setTitle(acc.getDisplayTitle());
+            Guild guild = account.getGuild(guildId);
+            title.setText(guild != null ? guild.name : "");
         }
         catch (DiscordException e) {
-            Log.e(TAG, "Failed to get account display title", e);
+            Log.w(TAG, "No guild " + guildId, e);
         }
 
-        TabHost tabHost = getTabHost();
-        tabHost.setup();
-
-        TabHost.TabSpec guildsTab = tabHost.newTabSpec("guildsTab");
-        guildsTab.setIndicator(getResources().getString(R.string.guilds));
-        guildsTab.setContent(R.id.guildsTab);
-        tabHost.addTab(guildsTab);
-
-        TabHost.TabSpec dmsTab = tabHost.newTabSpec("dmsTab");
-        dmsTab.setIndicator(getResources().getString(R.string.dms));
-        dmsTab.setContent(R.id.dmsTab);
-        tabHost.addTab(dmsTab);
-
-        TabHost.TabSpec inboxTab = tabHost.newTabSpec("inboxTab");
-        inboxTab.setIndicator(getResources().getString(R.string.inbox));
-        inboxTab.setContent(R.id.inboxTab);
-        tabHost.addTab(inboxTab);
-
-        tabHost.setOnTabChangedListener(new TabHost.OnTabChangeListener() {
-            @Override
-            public void onTabChanged(String tabId) {
-                if ("dmsTab".equals(tabId) && !dmChannelsLoaded) {
-                    loadDmChannels(context, acc);
+        final long wanted = guildId;
+        progress.setVisibility(View.VISIBLE);
+        new Thread() {
+            public void run() {
+                try {
+                    final Vector categories =
+                        ChannelLoader.load(MainActivity.this, account, wanted, refresh);
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            if (tab != HOME || guildId != wanted) return;
+                            progress.setVisibility(View.GONE);
+                            items.clear();
+                            addChannels(categories, wanted, null);
+                            refreshList();
+                        }
+                    });
                 }
-                else if ("inboxTab".equals(tabId) && !inboxLoaded) {
-                    loadInbox(context, acc);
+                catch (DiscordException e) {
+                    fail(e);
                 }
             }
-        });
+        }.start();
+    }
 
-        guildList = (ListView) findViewById(R.id.guildList);
-        dmChannelList = (ListView) findViewById(R.id.dmList);
-        inboxList = (ListView) findViewById(R.id.inboxList);
+    /** Add viewable channels, all of them or those matching a search. */
+    private void addChannels(Vector categories, long guild, String query) {
+        for (int i = 0; i < categories.size(); i++) {
+            ChannelCategory category = (ChannelCategory) categories.elementAt(i);
+            boolean headed = query != null || category.name == null;
 
-        guildList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            @Override
-            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                Guild guild = guilds.elementAt(position);
+            for (int j = 0; j < category.children.size(); j++) {
+                Channel channel = (Channel) category.children.elementAt(j);
+                if (!channel.canView()) continue;
+                if (query != null && !matches(channel.getNameForList(), query)) continue;
 
-                Intent intent = new Intent(context, ChannelListActivity.class);
-                intent.putExtra("guildId", guild.id);
-                intent.putExtra("guildName", guild.name);
-                startActivity(intent);
+                if (!headed) {
+                    Item header = new Item();
+                    header.header = category.name;
+                    items.add(header);
+                    headed = true;
+                }
+                Item item = new Item();
+                item.channel = channel;
+                item.guildId = guild;
+                items.add(item);
+            }
+        }
+    }
+
+    private void refreshList() {
+        if (list != null) ((BaseAdapter) list.getAdapter()).notifyDataSetChanged();
+    }
+
+    private class RailAdapter extends BaseAdapter {
+        public int getCount() {
+            return guilds.size() + 1;
+        }
+
+        public Object getItem(int position) {
+            return null;
+        }
+
+        public long getItemId(int position) {
+            return position;
+        }
+
+        public View getView(int position, View old, ViewGroup parent) {
+            Guild guild = position == 0 ? null : guilds.elementAt(position - 1);
+            boolean selected = guild == null ? guildId == 0 : guildId == guild.id;
+
+            FrameLayout cell = new FrameLayout(MainActivity.this);
+            cell.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, dp(58)));
+            FrameLayout icon = new FrameLayout(MainActivity.this);
+            cell.addView(icon, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER));
+
+            int mentions = 0;
+            boolean unread = false;
+            if (guild == null) {
+                ImageView home = new ImageView(MainActivity.this);
+                home.setImageResource(R.drawable.nav_home);
+                home.setPadding(dp(12), dp(12), dp(12), dp(12));
+                home.setBackgroundDrawable(
+                    Ui.round(selected ? Ui.BLURPLE : 0xff313338, dp(selected ? 16 : 24)));
+                icon.addView(home);
+                for (int i = 0; i < dms.size(); i++) {
+                    mentions += account.unreadManager.getMentionCount(dms.elementAt(i).id);
+                }
+            }
+            else {
+                String url = guild.getIconUrl(account.getCdnUrl(),
+                    Settings.clientConfig.getGuildIconDownloadSize());
+                if (url == null) {
+                    String initial = guild.name.length() == 0 ? "" :
+                        guild.name.substring(0, guild.name.offsetByCodePoints(0, 1));
+                    TextView letter = Ui.label(MainActivity.this, initial, 18, 0xffffffff);
+                    letter.setGravity(Gravity.CENTER);
+                    letter.setBackgroundDrawable(
+                        Ui.round(selected ? Ui.BLURPLE : 0xff313338, dp(selected ? 16 : 24)));
+                    icon.addView(letter, -1, -1);
+                }
+                else {
+                    ImageView image = new ImageView(MainActivity.this);
+                    Ui.avatar(MainActivity.this, image, url);
+                    icon.addView(image, -1, -1);
+                }
+                mentions = account.unreadManager.getMentionCount(guild);
+                unread = account.unreadManager.hasUnreads(guild);
+            }
+
+            // White marker on the left edge: tall when selected, a dot when unread
+            if (selected || unread) {
+                View pill = new View(MainActivity.this);
+                pill.setBackgroundDrawable(Ui.round(Ui.text(), dp(4)));
+                FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(dp(8),
+                    dp(selected ? 40 : 8), Gravity.LEFT | Gravity.CENTER_VERTICAL);
+                p.leftMargin = -dp(4);
+                cell.addView(pill, p);
+            }
+            if (mentions > 0) {
+                TextView badge = badge(mentions);
+                FrameLayout.LayoutParams p =
+                    new FrameLayout.LayoutParams(-2, dp(18), Gravity.RIGHT | Gravity.BOTTOM);
+                p.rightMargin = dp(6);
+                p.bottomMargin = dp(4);
+                cell.addView(badge, p);
+            }
+            return cell;
+        }
+    }
+
+    private TextView badge(int count) {
+        TextView view = Ui.label(this, Integer.toString(count), 11, 0xffffffff);
+        view.setGravity(Gravity.CENTER);
+        view.setMinWidth(dp(18));
+        view.setMinHeight(dp(18));
+        view.setPadding(dp(5), 0, dp(5), 0);
+        view.setBackgroundDrawable(Ui.round(Ui.RED, dp(9)));
+        return view;
+    }
+
+    private class ItemAdapter extends BaseAdapter {
+        public int getCount() {
+            return items.size();
+        }
+
+        public Object getItem(int position) {
+            return items.elementAt(position);
+        }
+
+        public long getItemId(int position) {
+            return position;
+        }
+
+        public boolean areAllItemsEnabled() {
+            return false;
+        }
+
+        public boolean isEnabled(int position) {
+            return items.elementAt(position).header == null;
+        }
+
+        public View getView(int position, View old, ViewGroup parent) {
+            Item item = items.elementAt(position);
+            if (item.header != null) return Ui.section(MainActivity.this, item.header);
+
+            LinearLayout row;
+            int mentions = 0;
+            boolean unread = false;
+            if (item.dm != null) {
+                row = Ui.person(MainActivity.this, item.dm.getIconUrl(account.getCdnUrl(),
+                        Settings.clientConfig.getDmIconDownloadSize()), item.dm.getNameForList(),
+                    item.dm.isGroup ? null : Social.custom(item.dm.iconID),
+                    item.dm.isGroup ? null : Social.status(item.dm.iconID));
+                mentions = account.unreadManager.getMentionCount(item.dm.id);
+                unread = account.unreadManager.hasUnreads(item.dm);
+            }
+            else {
+                row = Ui.row(MainActivity.this);
+                row.setPadding(dp(14), dp(10), dp(8), dp(10));
+                String name = item.guild != null ? item.guild.name : item.channel.getNameForList();
+                if (item.channel != null) {
+                    mentions = account.unreadManager.getMentionCount(item.channel.id);
+                    unread = account.unreadManager.hasUnreads(item.channel);
+                }
+                TextView text = Ui.label(MainActivity.this, name, 16,
+                    unread ? Ui.text() : Ui.muted());
+                if (unread) text.setTypeface(null, android.graphics.Typeface.BOLD);
+                row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+            }
+            if (mentions > 0) row.addView(badge(mentions));
+            return row;
+        }
+    }
+
+    // Friends
+
+    private void showFriends() {
+        title.setText("Znajomi");
+        LinearLayout column = Ui.column(this);
+        LinearLayout filters = Ui.row(this);
+        String[] names = {"Dost\u0119pni", "Wszyscy", "Oczekuj\u0105ce"};
+        for (int i = 0; i < names.length; i++) {
+            final int filter = i;
+            TextView button = Ui.button(this, names[i],
+                i == friendFilter ? Ui.BLURPLE : 0xff4e5058, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        friendFilter = filter;
+                        show(FRIENDS);
+                    }
+                });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            p.setMargins(dp(4), dp(8), dp(4), dp(4));
+            filters.addView(button, p);
+        }
+        column.addView(filters);
+
+        LinearLayout people = Ui.column(this);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(people);
+        column.addView(scroll);
+        content.addView(column);
+
+        if (relationships == null) loadFriends();
+        else fillFriends(people);
+    }
+
+    private void loadFriends() {
+        progress.setVisibility(View.VISIBLE);
+        new Thread() {
+            public void run() {
+                try {
+                    final JSONArray result =
+                        (JSONArray) account.fetchJSON("/users/@me/relationships");
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            progress.setVisibility(View.GONE);
+                            relationships = result;
+                            if (tab == FRIENDS) show(FRIENDS);
+                        }
+                    });
+                }
+                catch (DiscordException e) {
+                    fail(e);
+                }
+            }
+        }.start();
+    }
+
+    private void fillFriends(LinearLayout people) {
+        int shown = 0;
+        for (int i = 0; i < relationships.size(); i++) {
+            JSONObject relation = relationships.getObject(i);
+            // 1 = friend, 3 = incoming request, 4 = outgoing request
+            int type = relation.getInt("type", 0);
+            if (friendFilter == 2 ? type != 3 && type != 4 : type != 1) continue;
+
+            final User user = new User(relation.getObject("user"));
+            String status = Social.status(user.id);
+            if (friendFilter == 0 && status.equals("offline")) continue;
+            shown++;
+
+            String detail = type == 1 && Social.custom(user.id) != null ? Social.custom(user.id) :
+                type == 3 ? "Przychodz\u0105ce zaproszenie" :
+                type == 4 ? "Wychodz\u0105ce zaproszenie" :
+                status.equals("online") ? "Dost\u0119pny" :
+                status.equals("idle") ? "Zaraz wracam" :
+                status.equals("dnd") ? "Nie przeszkadza\u0107" : "Niedost\u0119pny";
+            LinearLayout row = Ui.person(this,
+                user.getAvatarUrl(account.getCdnUrl(), 64), user.name, detail,
+                type == 1 ? status : null);
+            row.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    openProfile(user.id);
+                }
+            });
+
+            if (type == 3) {
+                row.addView(action("\u2713", Ui.GREEN, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        relationship("PUT", user.id);
+                    }
+                }));
+            }
+            if (type == 1) {
+                row.addView(action("\u2706", 0, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        ProfileActivity.openDm(MainActivity.this, account, user, true);
+                    }
+                }));
+                row.addView(action("\u2709", 0, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        ProfileActivity.openDm(MainActivity.this, account, user, false);
+                    }
+                }));
+            }
+            else {
+                row.addView(action("\u2715", Ui.RED, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        confirm("Usun\u0105\u0107 zaproszenie (" + user.name + ")?",
+                            new Runnable() {
+                                public void run() {
+                                    relationship("DELETE", user.id);
+                                }
+                            });
+                    }
+                }));
+            }
+            people.addView(row);
+        }
+        if (shown == 0) people.addView(Ui.section(this, "Nikogo tu nie ma"));
+    }
+
+    private TextView action(String symbol, int color, View.OnClickListener listener) {
+        TextView view = Ui.label(this, symbol, 20, color != 0 ? color : Ui.text());
+        view.setPadding(dp(10), dp(6), dp(10), dp(6));
+        view.setOnClickListener(listener);
+        return view;
+    }
+
+    private void relationship(final String method, final long userId) {
+        new Thread() {
+            public void run() {
+                try {
+                    account.request(method, "/users/@me/relationships/" + userId,
+                        method.equals("PUT") ? new JSONObject() : null);
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            relationships = null;
+                            if (tab == FRIENDS) show(FRIENDS);
+                        }
+                    });
+                }
+                catch (DiscordException e) {
+                    fail(e);
+                }
+            }
+        }.start();
+    }
+
+    // Search
+
+    private void showSearch() {
+        title.setText("Szukaj");
+        LinearLayout column = Ui.column(this);
+        EditText input = new EditText(this);
+        input.setHint("Gdzie chcesz si\u0119 dzisiaj wybra\u0107?");
+        input.setSingleLine(true);
+        column.addView(input);
+        list = itemList();
+        column.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        content.addView(column);
+
+        input.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            public void afterTextChanged(Editable s) {
+                search(s.toString().trim().toLowerCase());
             }
         });
+        search("");
+    }
 
-        dmChannelList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            @Override
-            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                DMChannel dm = dmChannels.elementAt(position);
+    private static boolean matches(String name, String query) {
+        return name != null && name.toLowerCase().indexOf(query) != -1;
+    }
 
-                Account acc = Accounts.getActive();
-                if (acc != null) {
-                    acc.unreadManager.markRead(dm);
-                    Settings.save(context);
-                }
-
-                if (position < dmChannelUnread.size()) {
-                    dmChannelUnread.set(position, false);
-                }
-                if (position < dmChannelMentions.size()) {
-                    dmChannelMentions.set(position, 0);
-                }
-                ((IconArrayAdapter) dmChannelList.getAdapter()).notifyDataSetChanged();
-
-                Intent intent = new Intent(context, ChatActivity.class);
-                intent.putExtra("channelId", dm.id);
-                intent.putExtra("channelName", dm.getNameForTitle());
-                startActivity(intent);
+    private void search(String query) {
+        items.clear();
+        for (int i = 0; i < dms.size(); i++) {
+            if (!matches(dms.elementAt(i).getNameForList(), query)) continue;
+            Item item = new Item();
+            item.dm = dms.elementAt(i);
+            items.add(item);
+        }
+        for (int i = 0; query.length() > 0 && i < guilds.size(); i++) {
+            Guild guild = guilds.elementAt(i);
+            if (matches(guild.name, query)) {
+                Item item = new Item();
+                item.guild = guild;
+                items.add(item);
             }
-        });
+            // Channels of servers which have been opened before
+            Vector categories = account.channelCache.get(guild.id);
+            if (categories != null) addChannels(categories, guild.id, query);
+        }
+        refreshList();
+    }
 
-        inboxList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            @Override
-            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                Message message = inbox.elementAt(position);
-                Channel channel = acc.channelCache.getChannelByID(0, message.channelId);
+    // Mentions
 
-                // Channel cannot be found if its server is not cached.
-                // The gateway ready event would populate the cache with all servers,
-                // but the servers would have to be manually loaded if gateway is disabled.
+    private void showMentions() {
+        title.setText("Ostatnie wzmianki");
+        progress.setVisibility(View.VISIBLE);
+        new Thread() {
+            public void run() {
+                try {
+                    final Vector inbox = account.getInbox(false);
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            progress.setVisibility(View.GONE);
+                            if (tab == MENTIONS) fillMentions(inbox);
+                        }
+                    });
+                }
+                catch (DiscordException e) {
+                    fail(e);
+                }
+            }
+        }.start();
+    }
+
+    private void fillMentions(final Vector inbox) {
+        content.removeAllViews();
+        if (inbox.size() == 0) {
+            content.addView(Ui.section(this, getString(R.string.inbox_empty)));
+            return;
+        }
+        for (int i = 0; i < inbox.size(); i++) ((Message) inbox.elementAt(i)).showAuthor = true;
+
+        ListView view = new ListView(this);
+        view.setDivider(null);
+        view.setAdapter(new MessageListAdapter(this, inbox, account, 0, null, false));
+        view.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> parent, View row, int position, long id) {
+                Message message = (Message) inbox.elementAt(position);
+                Channel channel = account.channelCache.getChannelByID(0, message.channelId);
                 if (channel == null) {
-                    Toast.makeText(MainActivity.this,
-                        "This server is not cached", Toast.LENGTH_SHORT).show();
-
+                    toast("Najpierw otw\u00f3rz ten serwer");
                     return;
                 }
-
-                Account acc = Accounts.getActive();
-                if (acc != null) {
-                    acc.unreadManager.markRead(channel.id, message.id);
-                    Settings.save(context);
-                }
-
-                Intent intent = new Intent(context, ChatActivity.class);
-                intent.putExtra("guildId", acc.channelCache.getGuildIDByChannel(channel));
-                intent.putExtra("channelId", channel.id);
-                intent.putExtra("channelName", channel.getNameForTitle());
-                intent.putExtra("messageId", message.id);
-                startActivity(intent);
+                startActivity(new Intent(MainActivity.this, ChatActivity.class)
+                    .putExtra("guildId", account.channelCache.getGuildIDByChannel(channel))
+                    .putExtra("channelId", channel.id)
+                    .putExtra("channelName", channel.getNameForTitle())
+                    .putExtra("messageId", message.id));
             }
         });
+        content.addView(view);
+    }
 
-        loadGuilds(context, acc);
-        openNotificationChannel(getIntent());
+    // User page
+
+    private void showYou() {
+        title.setText("Ustawienia u\u017cytkownika");
+        LinearLayout column = Ui.column(this);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(column);
+        content.addView(scroll);
+
+        String name = account.username;
+        LinearLayout card = Ui.person(this, null, name != null ? name : "", "M\u00f3j profil", null);
+        card.setBackgroundColor(Ui.card());
+        card.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                try {
+                    openProfile(account.getUserID());
+                }
+                catch (DiscordException e) {
+                    e.show(MainActivity.this);
+                }
+            }
+        });
+        column.addView(card);
+
+        column.addView(Ui.section(this, "Ustawienia u\u017cytkownika"));
+        entry(column, "Ustaw status", new Runnable() {
+            public void run() {
+                chooseStatus();
+            }
+        });
+        entry(column, "Ustaw w\u0142asny status", new Runnable() {
+            public void run() {
+                chooseCustomStatus();
+            }
+        });
+        entry(column, "Edytuj profil", new Runnable() {
+            public void run() {
+                startActivity(new Intent(MainActivity.this, EditProfileActivity.class));
+            }
+        });
+        entry(column, "Moje konto", new Runnable() {
+            public void run() {
+                showAccount();
+            }
+        });
+        entry(column, "Prze\u0142\u0105cz konto", new Runnable() {
+            public void run() {
+                startActivity(new Intent(MainActivity.this, AccountListActivity.class));
+                finish();
+            }
+        });
+        column.addView(Ui.section(this, "Ustawienia aplikacji"));
+        entry(column, getString(R.string.settings), new Runnable() {
+            public void run() {
+                startActivity(new Intent(MainActivity.this, SettingsActivity.class));
+            }
+        });
+        entry(column, getString(R.string.logout), new Runnable() {
+            public void run() {
+                confirm(getString(R.string.logout) + "?", new Runnable() {
+                    public void run() {
+                        goToLoginScreen();
+                    }
+                });
+            }
+        });
+    }
+
+    private void entry(LinearLayout parent, String name, final Runnable action) {
+        TextView view = Ui.label(this, name, 16, Ui.text());
+        view.setPadding(dp(16), dp(15), dp(16), dp(15));
+        view.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                action.run();
+            }
+        });
+        parent.addView(view);
+    }
+
+    private void chooseStatus() {
+        final String[] values = {"online", "idle", "dnd", "invisible"};
+        String[] names = {"Dost\u0119pny", "Zaraz wracam", "Nie przeszkadza\u0107", "Niewidoczny"};
+        new AlertDialog.Builder(this).setItems(names, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dialog, final int which) {
+                new Thread() {
+                    public void run() {
+                        try {
+                            JSONObject body = new JSONObject();
+                            body.put("status", values[which]);
+                            account.request("PATCH", "/users/@me/settings", body);
+                        }
+                        catch (DiscordException e) {
+                            fail(e);
+                        }
+                    }
+                }.start();
+            }
+        }).show();
+    }
+
+    private void chooseCustomStatus() {
+        final EditText input = new EditText(this);
+        input.setHint("Co u Ciebie?");
+        input.setSingleLine(true);
+        new AlertDialog.Builder(this).setTitle("W\u0142asny status").setView(input)
+            .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int which) {
+                    customStatus(input.getText().toString().trim());
+                }
+            })
+            .setNeutralButton("Wyczy\u015b\u0107", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int which) {
+                    customStatus("");
+                }
+            }).show();
+    }
+
+    private void customStatus(final String text) {
+        new Thread() {
+            public void run() {
+                try {
+                    JSONObject body = new JSONObject();
+                    if (text.length() == 0) {
+                        body.put("custom_status", (String) null);
+                    }
+                    else {
+                        JSONObject status = new JSONObject();
+                        status.put("text", text);
+                        body.put("custom_status", status);
+                    }
+                    account.request("PATCH", "/users/@me/settings", body);
+                }
+                catch (DiscordException e) {
+                    fail(e);
+                }
+            }
+        }.start();
+    }
+
+    private void showAccount() {
+        progress.setVisibility(View.VISIBLE);
+        new Thread() {
+            public void run() {
+                try {
+                    final JSONObject me = (JSONObject) account.fetchJSON("/users/@me");
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            progress.setVisibility(View.GONE);
+                            if (isFinishing()) return;
+                            new AlertDialog.Builder(MainActivity.this).setTitle("Moje konto")
+                                .setMessage("Nazwa u\u017cytkownika: " +
+                                    me.getString("username", "-") + "\nE-mail: " +
+                                    me.getString("email", "-") + "\nTelefon: " +
+                                    me.getString("phone", "-"))
+                                .setPositiveButton(R.string.action_close, null).show();
+                        }
+                    });
+                }
+                catch (DiscordException e) {
+                    fail(e);
+                }
+            }
+        }.start();
+    }
+
+    // Loading and events
+
+    private void loadServers(final boolean refresh) {
+        progress.setVisibility(View.VISIBLE);
+        new Thread() {
+            public void run() {
+                try {
+                    final Vector<Guild> newGuilds = account.getGuilds(refresh);
+                    final Vector<DMChannel> newDms = account.getDmChannels(refresh);
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            progress.setVisibility(View.GONE);
+                            guilds = newGuilds;
+                            dms = newDms;
+                            Settings.save(MainActivity.this);
+                            if (tab == HOME || tab == SEARCH) show(tab);
+                        }
+                    });
+                }
+                catch (DiscordException e) {
+                    fail(e);
+                }
+            }
+        }.start();
+    }
+
+    private void fail(final DiscordException e) {
+        Log.e(TAG, "Request failed", e);
+        runOnUiThread(new Runnable() {
+            public void run() {
+                progress.setVisibility(View.GONE);
+                if (!isFinishing()) e.show(MainActivity.this);
+            }
+        });
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    private void confirm(String question, final Runnable action) {
+        new AlertDialog.Builder(this).setMessage(question)
+            .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int which) {
+                    action.run();
+                }
+            }).setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void showMenu() {
+        String[] names = {getString(R.string.action_refresh), getString(R.string.settings)};
+        new AlertDialog.Builder(this).setItems(names, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dialog, int which) {
+                if (which == 1) {
+                    startActivity(new Intent(MainActivity.this, SettingsActivity.class));
+                    return;
+                }
+                if (tab == FRIENDS) {
+                    relationships = null;
+                    show(FRIENDS);
+                }
+                else if (tab == MENTIONS) {
+                    new Thread() {
+                        public void run() {
+                            try {
+                                account.getInbox(true);
+                                runOnUiThread(new Runnable() {
+                                    public void run() {
+                                        if (tab == MENTIONS) show(MENTIONS);
+                                    }
+                                });
+                            }
+                            catch (DiscordException e) {
+                                fail(e);
+                            }
+                        }
+                    }.start();
+                }
+                else {
+                    loadServers(true);
+                }
+            }
+        }).show();
+    }
+
+    @Override
+    public boolean onKeyDown(int key, KeyEvent event) {
+        if (key == KeyEvent.KEYCODE_BACK && tab != HOME) {
+            show(HOME);
+            return true;
+        }
+        if (key == KeyEvent.KEYCODE_MENU) {
+            showMenu();
+            return true;
+        }
+        return super.onKeyDown(key, event);
     }
 
     @Override
@@ -193,50 +977,31 @@ public class MainActivity extends TabActivity implements GatewayListener {
     }
 
     private void openNotificationChannel(Intent intent) {
-        if (intent == null || !intent.getBooleanExtra("fromNotification", false)) {
-            return;
-        }
-
-        Log.d(TAG, "Opening channel from notification");
-
+        if (intent == null || !intent.getBooleanExtra("fromNotification", false)) return;
         // Avoid opening the channel again if this activity is recreated
         intent.removeExtra("fromNotification");
 
         long channelId = intent.getLongExtra("channelId", 0);
         if (channelId == 0) return;
-
-        Account acc = Accounts.getActive();
-        if (acc == null) return;
-
-        long guildId = intent.getLongExtra("guildId", 0);
         long messageId = intent.getLongExtra("messageId", 0);
-        String channelName = intent.getStringExtra("channelName");
-
-        if (messageId != 0) {
-            acc.unreadManager.markRead(channelId, messageId);
-        }
+        if (messageId != 0) account.unreadManager.markRead(channelId, messageId);
         Notifications.clear(channelId);
 
-        Intent chatIntent = new Intent(this, ChatActivity.class);
-        chatIntent.putExtra("guildId", guildId);
-        chatIntent.putExtra("channelId", channelId);
-        chatIntent.putExtra("channelName", channelName);
-        if (messageId != 0) chatIntent.putExtra("messageId", messageId);
-        startActivity(chatIntent);
+        Intent chat = new Intent(this, ChatActivity.class);
+        chat.putExtra("guildId", intent.getLongExtra("guildId", 0));
+        chat.putExtra("channelId", channelId);
+        chat.putExtra("channelName", intent.getStringExtra("channelName"));
+        if (messageId != 0) chat.putExtra("messageId", messageId);
+        startActivity(chat);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (account == null) return;
         GatewayThread.addListener(this);
-
         if (Theme.checkAppearanceChanged(this)) return;
-
-        // Settings may have changed while the settings screen was open.
-        refreshUnreadIndicators();
-        if (guildList != null) guildList.invalidateViews();
-        if (dmChannelList != null) dmChannelList.invalidateViews();
-        if (inboxList != null) inboxList.invalidateViews();
+        refreshUnread();
     }
 
     @Override
@@ -245,325 +1010,25 @@ public class MainActivity extends TabActivity implements GatewayListener {
         super.onPause();
     }
 
-    private void refreshUnreadIndicators() {
-        Account acc = Accounts.getActive();
-        if (acc == null) return;
-
-        if (guildList != null && guildList.getAdapter() != null &&
-            guildUnread.size() == guilds.size() && guildMentions.size() == guilds.size()) {
-            for (int i = 0; i < guilds.size(); i++) {
-                Guild guild = guilds.elementAt(i);
-                guildUnread.set(i, acc.unreadManager.hasUnreads(guild));
-                guildMentions.set(i, acc.unreadManager.getMentionCount(guild));
-            }
-            ((IconArrayAdapter) guildList.getAdapter()).notifyDataSetChanged();
-        }
-
-        if (dmChannelList != null && dmChannelList.getAdapter() != null &&
-            dmChannelUnread.size() == dmChannels.size() &&
-            dmChannelMentions.size() == dmChannels.size()) {
-            for (int i = 0; i < dmChannels.size(); i++) {
-                DMChannel dm = dmChannels.elementAt(i);
-                dmChannelUnread.set(i, acc.unreadManager.hasUnreads(dm));
-                dmChannelMentions.set(i, acc.unreadManager.getMentionCount(dm.id));
-            }
-            ((IconArrayAdapter) dmChannelList.getAdapter()).notifyDataSetChanged();
-        }
-    }
-
-    private void loadGuilds(final Context context, final Account acc) {
-        Log.d(TAG, "Loading guilds (cached=" + acc.guildsAvailable() + ")");
-
-        if (acc.guildsAvailable()) {
-            try {
-                guildsCallback(context, acc.getGuilds(false));
-            }
-            catch (DiscordException e) {
-                Log.e(TAG, "Failed to load cached guilds", e);
-                e.show(context);
-            }
-        }
-        else {
-            showProgress(true);
-
-            new Thread() {
-                @Override
-                public void run() {
-                    fetchGuilds(context, acc, false);
-                }
-            }.start();
-        }
-    }
-
-    private void loadDmChannels(final Context context, final Account acc) {
-        Log.d(TAG, "Loading DM channels (cached=" + acc.dmChannelsAvailable() + ")");
-
-        if (acc.dmChannelsAvailable()) {
-            try {
-                dmChannelsCallback(context, acc.getDmChannels(false));
-            }
-            catch (DiscordException e) {
-                Log.e(TAG, "Failed to load cached DM channels", e);
-                e.show(context);
-            }
-        }
-        else {
-            showProgress(true);
-
-            new Thread() {
-                @Override
-                public void run() {
-                    fetchDmChannels(context, acc, false);
-                }
-            }.start();
-        }
-    }
-
-    private void loadInbox(final Context context, final Account acc) {
-        Log.d(TAG, "Loading inbox (cached=" + acc.inboxAvailable() + ")");
-
-        if (acc.inboxAvailable()) {
-            try {
-                inboxCallback(context, acc.getInbox(false));
-            }
-            catch (DiscordException e) {
-                Log.e(TAG, "Failed to load cached inbox", e);
-                e.show(context);
-            }
-        }
-        else {
-            showProgress(true);
-
-            new Thread() {
-                @Override
-                public void run() {
-                    fetchInbox(context, acc, false);
-                }
-            }.start();
-        }
-    }
-
-    private void fetchGuilds(final Context context, final Account acc, final boolean refresh) {
-        Log.d(TAG, "Fetching guilds (refresh=" + refresh + ")");
-        try {
-            final Vector<Guild> guilds = acc.getGuilds(refresh);
-
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    guildsCallback(context, guilds);
-                }
-            });
-        }
-        catch (final DiscordException e) {
-            Log.e(TAG, "Failed to fetch guilds", e);
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    showProgress(false);
-                    e.show(context);
-                }
-            });
-        }
-    }
-
-    private void fetchDmChannels(final Context context, final Account acc, final boolean refresh) {
-        Log.d(TAG, "Fetching DM channels (refresh=" + refresh + ")");
-        try {
-            final Vector<DMChannel> dmChannels = acc.getDmChannels(refresh);
-
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    dmChannelsCallback(context, dmChannels);
-                }
-            });
-        }
-        catch (final DiscordException e) {
-            Log.e(TAG, "Failed to fetch DM channels", e);
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    showProgress(false);
-                    e.show(context);
-                }
-            });
-        }
-    }
-
-    private void fetchInbox(final Context context, final Account acc, final boolean refresh) {
-        Log.d(TAG, "Fetching inbox (refresh=" + refresh + ")");
-        try {
-            final Vector<Message> inbox = acc.getInbox(refresh);
-
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    inboxCallback(context, inbox);
-                }
-            });
-        }
-        catch (final DiscordException e) {
-            Log.e(TAG, "Failed to fetch inbox", e);
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    showProgress(false);
-                    e.show(context);
-                }
-            });
-        }
-    }
-
-    public void guildsCallback(Context c, Vector<Guild> guilds) {
-        Log.d(TAG, "Guild list callback: " + guilds.size() + " guilds");
-        this.guilds = guilds;
-        Account acc = Accounts.getActive();
-
-        ArrayList<String> guildItems = new ArrayList<>();
-        ArrayList<String> guildIcons = new ArrayList<>();
-        guildUnread.clear();
-        guildMentions.clear();
-
-        int guildIconSize = Settings.clientConfig.getGuildIconDownloadSize();
-
-        for (int i = 0; i < guilds.size(); i++) {
-            Guild g = guilds.elementAt(i);
-            guildItems.add(g.name);
-            guildIcons.add(g.getIconUrl(acc.getCdnUrl(), guildIconSize));
-            guildUnread.add(acc.unreadManager.hasUnreads(g));
-            guildMentions.add(acc.unreadManager.getMentionCount(g));
-        }
-
-        ArrayAdapter<String> adapter =
-            new IconArrayAdapter(c, guildItems, guildIcons, guildUnread, guildMentions);
-
-        guildList.setAdapter(adapter);
-
-        showProgress(false);
-        Settings.save(c);
-    }
-
-    public void dmChannelsCallback(Context c, Vector<DMChannel> dmChannels) {
-        Log.d(TAG, "DM channel list callback: " + dmChannels.size() + " channels");
-        this.dmChannels = dmChannels;
-        Account acc = Accounts.getActive();
-
-        ArrayList<String> dmChannelItems = new ArrayList<>();
-        ArrayList<String> dmChannelIcons = new ArrayList<>();
-        dmChannelUnread.clear();
-        dmChannelMentions.clear();
-
-        int dmIconSize = Settings.clientConfig.getDmIconDownloadSize();
-
-        for (int i = 0; i < dmChannels.size(); i++) {
-            DMChannel dm = dmChannels.elementAt(i);
-            dmChannelItems.add(dm.getNameForList());
-            dmChannelIcons.add(dm.getIconUrl(acc.getCdnUrl(), dmIconSize));
-            dmChannelUnread.add(acc.unreadManager.hasUnreads(dm));
-            dmChannelMentions.add(acc.unreadManager.getMentionCount(dm.id));
-        }
-
-        ArrayAdapter<String> adapter =
-            new IconArrayAdapter(c, dmChannelItems, dmChannelIcons, dmChannelUnread,
-                dmChannelMentions);
-
-        dmChannelList.setAdapter(adapter);
-
-        showProgress(false);
-        Settings.save(c);
-        dmChannelsLoaded = true;
-    }
-
-    public void inboxCallback(Context c, Vector<Message> inbox) {
-        Log.d(TAG, "Inbox callback: " + inbox.size() + " messages");
-        this.inbox = inbox;
-
-        if (inbox.size() == 0) {
-            TextView inboxEmptyText = (TextView) findViewById(R.id.inboxEmptyText);
-            inboxEmptyText.setVisibility(View.VISIBLE);
-        }
-        else {
-            for (int i = 0; i < inbox.size(); i++) {
-                Message m = inbox.elementAt(i);
-                m.showAuthor = true;
-            }
-            // i ain't gonna fetch the channel to know what guild its from brocacho 💔
-            // (also i only coded messagelistadapter to work with a single guild so its basically
-            // useless anyway)
-            inboxList.setAdapter(
-                new MessageListAdapter(c, inbox, Accounts.getActive(), 0, null, false));
-        }
-
-        showProgress(false);
-        inboxLoaded = true;
-    }
-
     private void goToLoginScreen() {
-        Log.i(TAG, "Logging out / returning to account list");
-        final Account acc = Accounts.getActive();
-        if (acc != null) acc.gateway.stop = true;
+        Account active = Accounts.getActive();
+        if (active != null && active.gateway != null) active.gateway.stop = true;
         Notifications.clearAll();
-        Intent intent = new Intent(this, AccountListActivity.class);
-        startActivity(intent);
+        startActivity(new Intent(this, AccountListActivity.class));
         finish();
     }
 
-    @Override
-    public boolean onCreateOptionsMenu(Menu menu) {
-        MenuInflater inflater = getMenuInflater();
-        inflater.inflate(R.menu.main, menu);
-        return true;
+    private void refreshUnread() {
+        if (rail != null) ((BaseAdapter) rail.getAdapter()).notifyDataSetChanged();
+        refreshList();
     }
 
-    @Override
-    public boolean onOptionsItemSelected(MenuItem item) {
-        switch (item.getItemId()) {
-            case R.id.mainRefresh:
-                refreshCurrentTab();
-                return true;
-            case R.id.mainSettings:
-                startActivity(new Intent(this, SettingsActivity.class));
-                return true;
-            case R.id.mainLogout:
-                goToLoginScreen();
-                return true;
-            default:
-                return super.onOptionsItemSelected(item);
-        }
-    }
-
-    private void refreshCurrentTab() {
-        final Account acc = Accounts.getActive();
-        if (acc == null) {
-            goToLoginScreen();
-            return;
-        }
-        final Context context = this;
-        Log.d(TAG, "Refreshing tab " + getTabHost().getCurrentTab());
-        showProgress(true);
-
-        new Thread() {
-            @Override
+    private void postRefresh() {
+        runOnUiThread(new Runnable() {
             public void run() {
-                switch (getTabHost().getCurrentTab()) {
-                    case TAB_GUILDS:
-                        fetchGuilds(context, acc, true);
-                        break;
-                    case TAB_DMS:
-                        fetchDmChannels(context, acc, true);
-                        break;
-                    case TAB_INBOX:
-                        fetchInbox(context, acc, true);
-                        break;
-                }
+                refreshUnread();
             }
-        }.start();
-    }
-
-    private void showProgress(final boolean show) {
-        this.setProgressBarVisibility(show);
-        this.setProgressBarIndeterminate(show);
+        });
     }
 
     public void onGatewayConnected() {
@@ -573,15 +1038,11 @@ public class MainActivity extends TabActivity implements GatewayListener {
     }
 
     public void onGatewayReady(JSONObject data) {
+        postRefresh();
     }
 
     public void onMessageCreate(JSONObject message) {
-        Log.d(TAG, "Gateway MESSAGE_CREATE, refreshing unread indicators");
-        runOnUiThread(new Runnable() {
-            public void run() {
-                refreshUnreadIndicators();
-            }
-        });
+        postRefresh();
     }
 
     public void onMessageUpdate(JSONObject message) {
@@ -591,12 +1052,7 @@ public class MainActivity extends TabActivity implements GatewayListener {
     }
 
     public void onMessageAck(JSONObject data) {
-        Log.d(TAG, "Gateway MESSAGE_ACK, refreshing unread indicators");
-        runOnUiThread(new Runnable() {
-            public void run() {
-                refreshUnreadIndicators();
-            }
-        });
+        postRefresh();
     }
 
     public void onTypingStart(JSONObject data) {
@@ -606,29 +1062,18 @@ public class MainActivity extends TabActivity implements GatewayListener {
     }
 
     public void onPresenceUpdate(JSONObject data) {
+        postRefresh();
     }
 
     public void onChannelUnread(JSONObject data) {
-        runOnUiThread(new Runnable() {
-            public void run() {
-                refreshUnreadIndicators();
-            }
-        });
+        postRefresh();
     }
 
     public void onPassiveUpdateV1(JSONObject data) {
-        runOnUiThread(new Runnable() {
-            public void run() {
-                refreshUnreadIndicators();
-            }
-        });
+        postRefresh();
     }
 
     public void onPassiveUpdateV2(JSONObject data) {
-        runOnUiThread(new Runnable() {
-            public void run() {
-                refreshUnreadIndicators();
-            }
-        });
+        postRefresh();
     }
 }

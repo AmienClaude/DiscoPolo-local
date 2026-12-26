@@ -71,6 +71,10 @@ public class VoiceConnection implements DaveHandler.Sender {
     private volatile int lastSequence = -1;
     private int ssrc;
     private int silenceFrames;
+    private int videoSsrc;
+    private int rtxSsrc;
+    /** Set for the separate connection which carries a screen share. */
+    private volatile boolean screenShare;
     private volatile boolean established;
     private volatile int unanswered;
     private int retries;
@@ -94,6 +98,14 @@ public class VoiceConnection implements DaveHandler.Sender {
         handle = VoiceNative.create(sampleRate, userId, channelId);
         if (handle == 0) throw new IOException("Could not initialize voice library");
         dave = new DaveHandler(handle, this);
+    }
+
+    public void setScreenShare() {
+        screenShare = true;
+    }
+
+    private static boolean videoSupported() {
+        return android.os.Build.VERSION.SDK_INT >= 21;
     }
 
     public void start() {
@@ -189,6 +201,16 @@ public class VoiceConnection implements DaveHandler.Sender {
         else {
             hello.put("user_id", userId);
             hello.put("max_dave_protocol_version", VoiceNative.maxProtocolVersion());
+            if (videoSupported()) {
+                JSONObject stream = new JSONObject();
+                stream.put("type", screenShare ? "screen" : "video");
+                stream.put("rid", "100");
+                stream.put("quality", 100);
+                JSONArray streams = new JSONArray();
+                streams.add(stream);
+                hello.put("video", true);
+                hello.put("streams", streams);
+            }
         }
         // Published only now so that nothing is sent ahead of identify or resume
         socket.send(VoiceSocket.TEXT, envelope(established ? 7 : 0, hello));
@@ -283,6 +305,13 @@ public class VoiceConnection implements DaveHandler.Sender {
     private void onReady(JSONObject d) throws Exception {
         ssrc = (int) Long.parseLong(d.getString("ssrc"));
 
+        JSONArray streams = d.getArray("streams", null);
+        if (streams != null && streams.size() > 0) {
+            JSONObject stream = streams.getObject(0);
+            videoSsrc = (int) stream.getLong("ssrc");
+            rtxSsrc = (int) stream.getLong("rtx_ssrc");
+        }
+
         boolean supported = false;
         JSONArray modes = d.getArray("modes");
         for (int i = 0; i < modes.size(); i++) {
@@ -331,7 +360,81 @@ public class VoiceConnection implements DaveHandler.Sender {
         JSONObject select = new JSONObject();
         select.put("protocol", "udp");
         select.put("data", address);
+        if (videoSupported()) {
+            JSONArray codecs = new JSONArray();
+            JSONObject opus = codec("opus", "audio", 120);
+            codecs.add(opus);
+            JSONObject h264 = codec("H264", "video", 101);
+            h264.put("rtx_payload_type", 102);
+            codecs.add(h264);
+            select.put("codecs", codecs);
+        }
         sendJson(1, select);
+    }
+
+    private static JSONObject codec(String name, String type, int payload) {
+        JSONObject codec = new JSONObject();
+        codec.put("name", name);
+        codec.put("type", type);
+        codec.put("priority", 1000);
+        codec.put("payload_type", payload);
+        return codec;
+    }
+
+    /** Announce that our video starts or stops. */
+    public void setVideo(boolean active, int width, int height, int fps, int bitrate)
+        throws IOException {
+        if (videoSsrc == 0) throw new IOException("Voice server did not offer video");
+
+        JSONObject resolution = new JSONObject();
+        resolution.put("type", "fixed");
+        resolution.put("width", width);
+        resolution.put("height", height);
+
+        JSONObject stream = new JSONObject();
+        stream.put("type", screenShare ? "screen" : "video");
+        stream.put("rid", "100");
+        stream.put("ssrc", videoSsrc & 0xffffffffL);
+        stream.put("rtx_ssrc", rtxSsrc & 0xffffffffL);
+        stream.put("active", active);
+        stream.put("quality", 100);
+        stream.put("max_bitrate", bitrate);
+        stream.put("max_framerate", fps);
+        stream.put("max_resolution", resolution);
+        JSONArray streams = new JSONArray();
+        streams.add(stream);
+
+        JSONObject d = new JSONObject();
+        d.put("audio_ssrc", ssrc & 0xffffffffL);
+        d.put("video_ssrc", active ? videoSsrc & 0xffffffffL : 0L);
+        d.put("rtx_ssrc", active ? rtxSsrc & 0xffffffffL : 0L);
+        d.put("streams", streams);
+        sendJson(12, d);
+    }
+
+    /** Send one encoded H.264 frame. Called from the encoder thread. */
+    public void sendVideo(byte[] frame, long timeUs) {
+        DatagramSocket socket = udp;
+        if (socket == null) return;
+        byte[][] packets;
+        synchronized (lock) {
+            if (closed) return;
+            // RTP clock for video is 90 kHz
+            packets = VoiceNative.encodeVideo(handle, frame, (int) (timeUs * 9 / 100));
+        }
+        if (packets == null) return;
+        try {
+            for (int i = 0; i < packets.length; i++) {
+                socket.send(new DatagramPacket(packets[i], packets[i].length));
+                // Spread out large key frames so that they are not dropped
+                if (i % 10 == 9) Thread.sleep(2);
+            }
+        }
+        catch (IOException e) {
+            Log.d(TAG, "Failed to send video: " + e);
+        }
+        catch (InterruptedException ignored) {
+        }
     }
 
     private void onSessionDescription(JSONObject d) throws IOException {
@@ -341,7 +444,9 @@ public class VoiceConnection implements DaveHandler.Sender {
         VoiceNative.setTransportKey(handle, key, ssrc);
 
         JSONObject speaking = new JSONObject();
-        speaking.put("speaking", 1);
+        if (videoSsrc != 0) VoiceNative.setVideoSsrc(handle, videoSsrc);
+
+        speaking.put("speaking", screenShare ? 2 : 1);
         speaking.put("delay", 0);
         speaking.put("ssrc", ssrc & 0xffffffffL);
         sendJson(5, speaking);

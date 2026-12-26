@@ -6,6 +6,8 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.media.projection.MediaProjection;
+import android.util.DisplayMetrics;
 import android.media.AudioManager;
 import android.media.RingtoneManager;
 import android.os.Build;
@@ -75,6 +77,12 @@ public class CallManager {
     private static boolean joinSent;
     private static Runnable observer;
     private static long incomingChannel;
+    private static VideoCapture camera;
+    private static boolean frontCamera = true;
+    private static MediaProjection projection;
+    private static VoiceConnection screenConnection;
+    private static VideoCapture screen;
+    private static String screenServerId;
 
     /** Ask to join until the voice connection is up. */
     private static final Runnable joinStep = new Runnable() {
@@ -200,6 +208,7 @@ public class CallManager {
         sessionId = endpoint = token = null;
         muted = speaker = deafened = held = false;
         rejoining = joinSent = false;
+        frontCamera = true;
         connectedSince = 0;
         state = CONNECTING;
         deadline = SystemClock.elapsedRealtime() + 30000;
@@ -264,6 +273,7 @@ public class CallManager {
     private static void sendVoiceState(final Account target, final long guild, final long channel) {
         final boolean mute = muted || deafened || held;
         final boolean deaf = deafened;
+        final boolean video = camera != null;
         network.execute(new Runnable() {
             public void run() {
                 try {
@@ -272,7 +282,7 @@ public class CallManager {
                     d.put("channel_id", channel != 0 ? Long.toString(channel) : (String) null);
                     d.put("self_mute", mute);
                     d.put("self_deaf", deaf);
-                    d.put("self_video", false);
+                    d.put("self_video", video);
                     JSONObject message = new JSONObject();
                     message.put("op", 4);
                     message.put("d", d);
@@ -457,7 +467,254 @@ public class CallManager {
         changed();
     }
 
+    public static boolean isCameraOn() {
+        return camera != null;
+    }
+
+    public static boolean isSharingScreen() {
+        return projection != null;
+    }
+
+    public static void setCamera(boolean on) {
+        if (!on) {
+            if (camera == null) return;
+            stopCamera();
+            sendVoiceState(account, guildId, channelId);
+            changed();
+            return;
+        }
+        if (camera != null || state != CONNECTED || Build.VERSION.SDK_INT < 21) return;
+        final VoiceConnection target = connection;
+        try {
+            final VideoCapture[] created = new VideoCapture[1];
+            created[0] = new VideoCapture(640, 480, 24, 1000000, new VideoCapture.Sink() {
+                public void onFrame(byte[] data, long timeUs) {
+                    target.sendVideo(data, timeUs);
+                }
+
+                public void onFailed(final String reason) {
+                    main.post(new Runnable() {
+                        public void run() {
+                            if (camera != created[0]) return;
+                            setCamera(false);
+                            toast(reason);
+                        }
+                    });
+                }
+            });
+            camera = created[0];
+            camera.startCamera(context(), frontCamera);
+            announce(target, camera, true);
+            sendVoiceState(account, guildId, channelId);
+        }
+        catch (Exception e) {
+            Log.e(TAG, "Failed to start camera", e);
+            stopCamera();
+            toast(e.getMessage());
+        }
+        changed();
+    }
+
+    /** Change between the front and back camera while video is on. */
+    public static void switchCamera() {
+        if (camera == null) return;
+        frontCamera = !frontCamera;
+        stopCamera();
+        setCamera(true);
+    }
+
+    private static void announce(final VoiceConnection target, final VideoCapture video,
+        final boolean on) {
+        network.execute(new Runnable() {
+            public void run() {
+                try {
+                    target.setVideo(on, video.width, video.height, video.fps, video.bitrate);
+                }
+                catch (IOException e) {
+                    Log.w(TAG, "Failed to announce video", e);
+                }
+            }
+        });
+    }
+
+    private static void stopCamera() {
+        if (camera == null) return;
+        camera.stop();
+        if (connection != null) announce(connection, camera, false);
+        camera = null;
+    }
+
+    private static String streamKey() {
+        String base = guildId != 0 ? "guild:" + guildId + ":" + channelId : "call:" + channelId;
+        return base + ":" + account.userId;
+    }
+
+    /** Takes over the projection the user has just allowed. */
+    public static void startScreen(MediaProjection source) {
+        if (state != CONNECTED || projection != null) {
+            source.stop();
+            return;
+        }
+        projection = source;
+        screenServerId = null;
+        JSONObject d = new JSONObject();
+        d.put("type", guildId != 0 ? "guild" : "call");
+        d.put("guild_id", guildId != 0 ? Long.toString(guildId) : (String) null);
+        d.put("channel_id", Long.toString(channelId));
+        d.put("preferred_region", (String) null);
+        sendGateway(18, d);
+        changed();
+    }
+
+    public static void stopScreen() {
+        if (projection == null) return;
+        MediaProjection source = projection;
+        projection = null;
+        if (screen != null) screen.stop();
+        else source.stop();
+        screen = null;
+        final VoiceConnection old = screenConnection;
+        screenConnection = null;
+        if (old != null) {
+            network.execute(new Runnable() {
+                public void run() {
+                    old.close();
+                }
+            });
+        }
+        JSONObject d = new JSONObject();
+        d.put("stream_key", streamKey());
+        sendGateway(19, d);
+        changed();
+    }
+
+    private static void sendGateway(final int op, final JSONObject d) {
+        final Account target = account;
+        network.execute(new Runnable() {
+            public void run() {
+                try {
+                    JSONObject message = new JSONObject();
+                    message.put("op", op);
+                    message.put("d", d);
+                    GatewayThread gateway = target.gateway;
+                    if (gateway != null && gateway.isReady()) gateway.send(message);
+                }
+                catch (Exception e) {
+                    Log.e(TAG, "Failed to send gateway op " + op, e);
+                }
+            }
+        });
+    }
+
+    /** STREAM_CREATE, STREAM_SERVER_UPDATE and STREAM_DELETE. */
+    public static void onStream(final Account source, final String event, final JSONObject d) {
+        main.post(new Runnable() {
+            public void run() {
+                if (projection == null || source != account) return;
+                if (!streamKey().equals(d.getString("stream_key", null))) return;
+
+                if (event.equals("STREAM_CREATE")) {
+                    screenServerId = d.getString("rtc_server_id", null);
+                }
+                else if (event.equals("STREAM_DELETE")) {
+                    stopScreen();
+                }
+                else {
+                    connectScreen(d.getString("endpoint", null), d.getString("token", null));
+                }
+            }
+        });
+    }
+
+    private static void connectScreen(String host, String secret) {
+        if (screenServerId == null || sessionId == null || host == null || secret == null ||
+            screenConnection != null) return;
+        try {
+            final VoiceConnection[] created = new VoiceConnection[1];
+            // The encryption group of a stream is the server ID minus one
+            created[0] = new VoiceConnection(VoiceAudio.sampleRate(), host, screenServerId,
+                Long.parseLong(screenServerId) - 1, Long.toString(account.userId), sessionId,
+                secret, new TlsSockets(), new VoiceConnection.Listener() {
+                    public void onVoiceConnected() {
+                        main.post(new Runnable() {
+                            public void run() {
+                                if (screenConnection == created[0]) captureScreen();
+                            }
+                        });
+                    }
+
+                    public void onVoiceReconnecting() {
+                    }
+
+                    public void onVoiceResumed() {
+                    }
+
+                    public void onVoiceClosed(final String reason, int action) {
+                        main.post(new Runnable() {
+                            public void run() {
+                                if (screenConnection != created[0]) return;
+                                stopScreen();
+                                toast(reason);
+                            }
+                        });
+                    }
+                });
+            created[0].setScreenShare();
+            screenConnection = created[0];
+            screenConnection.start();
+        }
+        catch (Exception e) {
+            Log.e(TAG, "Failed to start screen share", e);
+            stopScreen();
+            toast(e.getMessage());
+        }
+    }
+
+    private static void captureScreen() {
+        if (screen != null || projection == null) return;
+        final VoiceConnection target = screenConnection;
+        DisplayMetrics metrics = context().getResources().getDisplayMetrics();
+        // Longer side at most 1280, both sides divisible by 16 for the encoder
+        float scale = Math.min(1f,
+            1280f / Math.max(metrics.widthPixels, metrics.heightPixels));
+        int width = (int) (metrics.widthPixels * scale) / 16 * 16;
+        int height = (int) (metrics.heightPixels * scale) / 16 * 16;
+        try {
+            final VideoCapture[] created = new VideoCapture[1];
+            created[0] = new VideoCapture(width, height, 24, 2500000, new VideoCapture.Sink() {
+                public void onFrame(byte[] data, long timeUs) {
+                    target.sendVideo(data, timeUs);
+                }
+
+                public void onFailed(final String reason) {
+                    main.post(new Runnable() {
+                        public void run() {
+                            if (screen != created[0]) return;
+                            stopScreen();
+                            toast(reason);
+                        }
+                    });
+                }
+            });
+            screen = created[0];
+            screen.startScreen(projection, metrics.densityDpi);
+            announce(target, screen, true);
+        }
+        catch (Exception e) {
+            Log.e(TAG, "Failed to capture the screen", e);
+            stopScreen();
+            toast(e.getMessage());
+        }
+    }
+
+    private static void toast(String message) {
+        if (message != null) Toast.makeText(context(), message, Toast.LENGTH_LONG).show();
+    }
+
     private static void disconnect() {
+        // Video does not survive leaving or rejoining the call
+        stopCamera();
+        stopScreen();
         if (audio != null) audio.stop();
         audio = null;
         final VoiceConnection old = connection;

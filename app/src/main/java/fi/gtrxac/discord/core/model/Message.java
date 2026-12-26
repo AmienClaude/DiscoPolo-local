@@ -24,6 +24,8 @@ public class Message {
     public String content;
     public boolean showAuthor;
     public Vector attachments;
+    public Vector reactions;
+    public boolean pinned;
     public Vector embeds;
     public Hashtable mentions;
     public Vector mentionRoles;
@@ -34,6 +36,26 @@ public class Message {
     public boolean isForwarded;
     public boolean isReply;
     public Message reply;
+
+    /** Add or remove one user's reaction. */
+    public void react(Reaction emoji, int change, boolean mine) {
+        if (reactions == null) reactions = new Vector();
+        for (int i = 0; i < reactions.size(); i++) {
+            Reaction r = (Reaction) reactions.elementAt(i);
+            if (!r.key().equals(emoji.key())) continue;
+            // Our own change is applied at once, ignore its echo from the gateway
+            if (mine && r.me == (change > 0)) return;
+            r.count += change;
+            if (mine) r.me = change > 0;
+            if (r.count <= 0) reactions.removeElementAt(i);
+            return;
+        }
+        if (change > 0) {
+            emoji.count = 1;
+            emoji.me = mine;
+            reactions.addElement(emoji);
+        }
+    }
 
     public Message(JSONObject data) {
         id = Long.parseLong(data.getString("id"));
@@ -87,6 +109,26 @@ public class Message {
     }
 
     private void parseAttachments(JSONObject data) {
+        pinned = data.getBoolean("pinned", false);
+        JSONArray reactionArray = data.getArray("reactions", null);
+        for (int i = 0; reactionArray != null && i < reactionArray.size(); i++) {
+            JSONObject json = reactionArray.getObject(i);
+            Reaction reaction = new Reaction(json.getObject("emoji"));
+            reaction.count = json.getInt("count", 1);
+            reaction.me = json.getBoolean("me", false);
+            if (reactions == null) reactions = new Vector();
+            reactions.addElement(reaction);
+        }
+
+        JSONArray stickerArray = data.getArray("sticker_items", null);
+        if (stickerArray != null) {
+            for (int i = 0; i < stickerArray.size(); i++) {
+                if (attachments == null) attachments = new Vector();
+                Attachment sticker = Attachment.sticker(stickerArray.getObject(i));
+                if (sticker != null) attachments.addElement(sticker);
+            }
+        }
+
         JSONArray attachArray = data.getArray("attachments", null);
         if (attachArray == null) return;
 

@@ -20,6 +20,13 @@ final class VoiceNative {
         return true;
     }
 
+    static native long opusEncoderNew();
+    static native byte[] opusEncode(long handle, short[] pcm960);
+    static native void opusEncoderFree(long handle);
+    static native long opusDecoderNew();
+    static native short[] opusDecode(long handle, byte[] packet);
+    static native void opusDecoderFree(long handle);
+
     static native int maxProtocolVersion();
     static native long create(int sampleRate, String selfUserId, long channelId);
     static native void destroy(long handle);
@@ -38,6 +45,8 @@ final class VoiceNative {
     static native void updateReceiver(long handle, String userId, int version);
     static native void updateSender(long handle, int version);
 
+    static native void setVideoSsrc(long handle, int ssrc);
+    static native byte[][] encodeVideo(long handle, byte[] frame, int timestamp);
     static native byte[] encodePacket(long handle, short[] pcm);
     static native byte[] silencePacket(long handle);
     static native long packetSsrc(byte[] data, int length);

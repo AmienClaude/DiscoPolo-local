@@ -42,6 +42,7 @@ import fi.gtrxac.discord.core.model.Embed;
 import fi.gtrxac.discord.core.model.Guild;
 import fi.gtrxac.discord.core.model.GuildMember;
 import fi.gtrxac.discord.core.model.Message;
+import fi.gtrxac.discord.core.model.Reaction;
 
 /**
  * Renders message rows for the chat screen.
@@ -141,7 +142,7 @@ public class MessageListAdapter extends BaseAdapter {
                 if ((message.mentions != null &&
                     message.mentions.containsKey(Long.toString(acc.getUserID()))) ||
                     message.mentionEveryone) {
-                    convertView.setBackgroundResource(Theme.messageMentionedBackground);
+                    convertView.setBackgroundResource(R.drawable.mentioned_background);
                 }
                 else {
                     convertView.setBackgroundResource(0);
@@ -323,6 +324,13 @@ public class MessageListAdapter extends BaseAdapter {
                 String avatarUrl = author.getAvatarUrl(acc.getCdnUrl(), guildId, avatarSize);
 
                 loadAvatar(holder.avatar, avatarUrl);
+            final long authorId = message.author.id;
+            holder.avatar.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    context.startActivity(new android.content.Intent(context, ProfileActivity.class)
+                        .putExtra("userId", authorId).putExtra("guildId", guildId));
+                }
+            });
             }
             else {
                 holder.metadata.setVisibility(View.GONE);
@@ -396,6 +404,8 @@ public class MessageListAdapter extends BaseAdapter {
             }
         }
 
+        addReactions(container, message);
+
         if (message.embeds != null) {
             for (int i = 0; i < message.embeds.size(); i++) {
                 addEmbed(container, (Embed) message.embeds.elementAt(i));
@@ -408,6 +418,32 @@ public class MessageListAdapter extends BaseAdapter {
      * discarded. GIF drawables would keep decoding frames even when their
      * associated ImageView is no longer on screen.
      */
+    private void addReactions(LinearLayout container, final Message message) {
+        if (message.reactions == null) return;
+        LinearLayout row = null;
+        for (int i = 0; i < message.reactions.size(); i++) {
+            final Reaction r = (Reaction) message.reactions.elementAt(i);
+            if (i % 5 == 0) {
+                row = new LinearLayout(context);
+                container.addView(row);
+            }
+            android.widget.TextView chip = Ui.label(context,
+                (r.id == null ? r.name : ":" + r.name + ":") + " " + r.count, 14, Ui.text());
+            chip.setBackgroundDrawable(Ui.round(r.me ? 0x805865f2 : 0x30888888,
+                Ui.dp(context, 8)));
+            int pad = Ui.dp(context, 8);
+            chip.setPadding(pad, pad / 2, pad, pad / 2);
+            chip.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    Reactions.toggle(context, acc, message, r, !r.me, MessageListAdapter.this);
+                }
+            });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+            p.setMargins(0, pad / 4, pad / 2, pad / 4);
+            row.addView(chip, p);
+        }
+    }
+
     private void releaseAttachmentViews(LinearLayout container) {
         for (int i = 0; i < container.getChildCount(); i++) {
             View child = container.getChildAt(i);
@@ -428,7 +464,21 @@ public class MessageListAdapter extends BaseAdapter {
             }
         };
 
-        if (Settings.showImages && attachment.previewable) {
+        if (attachment.isVoice && android.os.Build.VERSION.SDK_INT >= 19) {
+            android.widget.Button play = new android.widget.Button(context);
+            play.setText("\u25B6 " + (attachment.seconds / 60) + ":"
+                + (attachment.seconds % 60 < 10 ? "0" : "") + (attachment.seconds % 60));
+            play.setFocusable(false);
+            play.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    fi.gtrxac.discord.voice.VoicePlayer.toggle(
+                        acc.getCdnDownloadUrl(attachment.url));
+                }
+            });
+            container.addView(play, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+        else if (Settings.showImages && attachment.previewable) {
             // TODO: properly handle videos
             ImageView image = new ImageView(context);
             image.setBackgroundColor(Theme.embedBackground);

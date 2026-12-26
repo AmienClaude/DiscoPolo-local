@@ -29,6 +29,9 @@ const size_t RTP_HEADER = 12;
 const size_t TAG = 16;
 const size_t NONCE_SUFFIX = 4;
 const uint8_t OPUS_PAYLOAD_TYPE = 0x78;
+const uint8_t H264_PAYLOAD_TYPE = 101;
+// Largest H.264 payload of one packet, leaves room for headers within the MTU
+const size_t MAX_VIDEO_PAYLOAD = 1150;
 const uint8_t SILENCE[3] = {0xF8, 0xFF, 0xFE};
 
 // Decoding state of one remote audio stream
@@ -59,6 +62,8 @@ struct Core {
     uint16_t sequence = 0;
     uint32_t timestamp = 0;
     uint32_t nonce = 0;
+    uint32_t videoSsrc = 0;
+    uint16_t videoSequence = 0;
 
     ~Core() {
         for (auto& d : decryptors) daveDecryptorDestroy(d.second);
@@ -134,14 +139,14 @@ uint16_t get16(const uint8_t* p) { return static_cast<uint16_t>((p[0] << 8) | p[
 uint32_t get32(const uint8_t* p) { return (static_cast<uint32_t>(get16(p)) << 16) | get16(p + 2); }
 
 // RTP header + transport encrypted payload + tag + nonce
-std::vector<uint8_t> seal(Core* c, const uint8_t* payload, size_t length) {
+std::vector<uint8_t> sealRtp(Core* c, uint8_t type, uint16_t sequence, uint32_t timestamp,
+    uint32_t ssrc, const uint8_t* payload, size_t length) {
     std::vector<uint8_t> packet(RTP_HEADER + length + TAG + NONCE_SUFFIX);
     packet[0] = 0x80;
-    packet[1] = OPUS_PAYLOAD_TYPE;
-    put16(&packet[2], c->sequence++);
-    put32(&packet[4], c->timestamp);
-    put32(&packet[8], c->ssrc);
-    c->timestamp += 960;  // RTP clock for Opus is always 48 kHz
+    packet[1] = type;
+    put16(&packet[2], sequence);
+    put32(&packet[4], timestamp);
+    put32(&packet[8], ssrc);
 
     uint8_t iv[12] = {0};
     put32(iv, c->nonce++);
@@ -152,6 +157,45 @@ std::vector<uint8_t> seal(Core* c, const uint8_t* payload, size_t length) {
         packet.clear();
     }
     return packet;
+}
+
+std::vector<uint8_t> seal(Core* c, const uint8_t* payload, size_t length) {
+    std::vector<uint8_t> packet = sealRtp(c, OPUS_PAYLOAD_TYPE, c->sequence++, c->timestamp,
+        c->ssrc, payload, length);
+    c->timestamp += 960;  // RTP clock for Opus is always 48 kHz
+    return packet;
+}
+
+// RFC 6184: one NAL unit per packet, or FU-A fragments for large ones
+void packetizeNal(Core* c, const uint8_t* nal, size_t length, uint32_t timestamp, bool last,
+    std::vector<std::vector<uint8_t>>& out) {
+    if (length == 0) return;
+    if (length <= MAX_VIDEO_PAYLOAD) {
+        out.push_back(sealRtp(c, H264_PAYLOAD_TYPE | (last ? 0x80 : 0), c->videoSequence++,
+            timestamp, c->videoSsrc, nal, length));
+        return;
+    }
+    size_t offset = 1;
+    while (offset < length) {
+        size_t n = length - offset;
+        if (n > MAX_VIDEO_PAYLOAD - 2) n = MAX_VIDEO_PAYLOAD - 2;
+        bool end = offset + n == length;
+        std::vector<uint8_t> fragment(n + 2);
+        fragment[0] = (nal[0] & 0xe0) | 28;
+        fragment[1] = (nal[0] & 0x1f) | (offset == 1 ? 0x80 : 0) | (end ? 0x40 : 0);
+        memcpy(&fragment[2], nal + offset, n);
+        out.push_back(sealRtp(c, H264_PAYLOAD_TYPE | (end && last ? 0x80 : 0), c->videoSequence++,
+            timestamp, c->videoSsrc, fragment.data(), fragment.size()));
+        offset += n;
+    }
+}
+
+// Offset of the next 00 00 01 start code, or length if there is none
+size_t startCode(const uint8_t* data, size_t length, size_t from) {
+    for (size_t i = from; i + 3 <= length; i++) {
+        if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) return i;
+    }
+    return length;
 }
 
 Core* core(jlong handle) { return reinterpret_cast<Core*>(handle); }
@@ -318,6 +362,53 @@ NATIVE(void, updateSender)(JNIEnv*, jclass, jlong handle, jint version) {
     if (ratchet) daveKeyRatchetDestroy(ratchet);
 }
 
+NATIVE(void, setVideoSsrc)(JNIEnv*, jclass, jlong handle, jint ssrc) {
+    LOCKED;
+    c->videoSsrc = static_cast<uint32_t>(ssrc);
+    daveEncryptorAssignSsrcToCodec(c->encryptor, c->videoSsrc, DAVE_CODEC_H264);
+}
+
+// One Annex B H.264 access unit to UDP packets, or null if keys are not ready
+NATIVE(jobjectArray, encodeVideo)(JNIEnv* env, jclass, jlong handle, jbyteArray data,
+    jint timestamp) {
+    LOCKED;
+    if (!c->haveKey || !c->videoSsrc) return nullptr;
+    std::vector<uint8_t> in = toVector(env, data);
+    if (in.empty()) return nullptr;
+
+    // DAVE encrypts whole frames, before they are split into packets
+    std::vector<uint8_t> frame(
+        daveEncryptorGetMaxCiphertextByteSize(c->encryptor, DAVE_MEDIA_TYPE_VIDEO, in.size()) + 256);
+    size_t written = 0;
+    if (daveEncryptorEncrypt(c->encryptor, DAVE_MEDIA_TYPE_VIDEO, c->videoSsrc, in.data(),
+            in.size(), frame.data(), frame.size(), &written) != DAVE_ENCRYPTOR_RESULT_CODE_SUCCESS) {
+        return nullptr;
+    }
+
+    std::vector<std::vector<uint8_t>> packets;
+    size_t position = startCode(frame.data(), written, 0);
+    while (position < written) {
+        size_t begin = position + 3;
+        size_t next = startCode(frame.data(), written, begin);
+        size_t end = next;
+        // The zero of a following 4 byte start code is not part of this unit
+        if (next < written && end > begin && frame[end - 1] == 0) end--;
+        packetizeNal(c, &frame[begin], end - begin, static_cast<uint32_t>(timestamp),
+            next == written, packets);
+        position = next;
+    }
+
+    jclass type = env->FindClass("[B");
+    jobjectArray result = env->NewObjectArray(static_cast<jsize>(packets.size()), type, nullptr);
+    if (!result) return nullptr;
+    for (size_t i = 0; i < packets.size(); i++) {
+        jbyteArray packet = toArray(env, packets[i].data(), packets[i].size());
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), packet);
+        env->DeleteLocalRef(packet);
+    }
+    return result;
+}
+
 // One 20 ms PCM frame to a ready-to-send UDP packet, or null if keys are not ready
 NATIVE(jbyteArray, encodePacket)(JNIEnv* env, jclass, jlong handle, jshortArray pcm) {
     LOCKED;
@@ -425,4 +516,48 @@ NATIVE(jshortArray, decodePacket)(JNIEnv* env, jclass, jlong handle, jbyteArray 
     jshortArray result = env->NewShortArray(n);
     if (result) env->SetShortArrayRegion(result, 0, n, pcm.data());
     return result;
+}
+
+// Plain Opus (no RTP, no encryption) for voice messages: 48 kHz mono
+NATIVE(jlong, opusEncoderNew)(JNIEnv*, jclass) {
+    int error = 0;
+    OpusEncoder* e = opus_encoder_create(48000, 1, OPUS_APPLICATION_VOIP, &error);
+    return reinterpret_cast<jlong>(error == OPUS_OK ? e : nullptr);
+}
+
+NATIVE(jbyteArray, opusEncode)(JNIEnv* env, jclass, jlong handle, jshortArray pcm) {
+    OpusEncoder* e = reinterpret_cast<OpusEncoder*>(handle);
+    jshort in[960];
+    if (!e || env->GetArrayLength(pcm) < 960) return nullptr;
+    env->GetShortArrayRegion(pcm, 0, 960, in);
+    uint8_t out[4000];
+    int n = opus_encode(e, reinterpret_cast<const opus_int16*>(in), 960, out, sizeof(out));
+    return n > 0 ? toArray(env, out, n) : nullptr;
+}
+
+NATIVE(void, opusEncoderFree)(JNIEnv*, jclass, jlong handle) {
+    if (handle) opus_encoder_destroy(reinterpret_cast<OpusEncoder*>(handle));
+}
+
+NATIVE(jlong, opusDecoderNew)(JNIEnv*, jclass) {
+    int error = 0;
+    OpusDecoder* d = opus_decoder_create(48000, 1, &error);
+    return reinterpret_cast<jlong>(error == OPUS_OK ? d : nullptr);
+}
+
+NATIVE(jshortArray, opusDecode)(JNIEnv* env, jclass, jlong handle, jbyteArray packet) {
+    OpusDecoder* d = reinterpret_cast<OpusDecoder*>(handle);
+    if (!d) return nullptr;
+    std::vector<uint8_t> in = toVector(env, packet);
+    if (in.empty()) return nullptr;
+    opus_int16 out[5760];  // 120 ms, the longest Opus packet
+    int n = opus_decode(d, in.data(), static_cast<opus_int32>(in.size()), out, 5760, 0);
+    if (n <= 0) return nullptr;
+    jshortArray result = env->NewShortArray(n);
+    if (result) env->SetShortArrayRegion(result, 0, n, reinterpret_cast<const jshort*>(out));
+    return result;
+}
+
+NATIVE(void, opusDecoderFree)(JNIEnv*, jclass, jlong handle) {
+    if (handle) opus_decoder_destroy(reinterpret_cast<OpusDecoder*>(handle));
 }
