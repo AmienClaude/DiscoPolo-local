@@ -177,4 +177,9 @@
     <string name="call_reconnecting">Ponowne łączenie…</string>
     <string name="call_on_hold">Wstrzymana</string>
     <string name="call_lost">Utracono połączenie</string>
+    <string name="call_camera_on">Włącz kamerę</string>
+    <string name="call_camera_off">Wyłącz kamerę</string>
+    <string name="call_screen_on">Udostępnij ekran</string>
+    <string name="call_screen_off">Zakończ udostępnianie</string>
+    <string name="call_camera_switch">Przełącz kamerę (przód/tył)</string>
 </resources>

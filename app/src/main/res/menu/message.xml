@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item
+        android:id="@+id/messageReact"
+        android:title="Dodaj reakcję" />
+    <item
+        android:id="@+id/messagePin"
+        android:title="Przypnij" />
+    <item
         android:id="@+id/messageEdit"
         android:title="@string/action_edit" />
     <item

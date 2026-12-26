@@ -152,9 +152,5 @@
     <string name="notification_guild">%1$s şurada mesaj gönderdi %2$s: &quot;%3$s&quot;</string>
     <string name="notification_attachments_single">(1 ek)</string>
     <string name="notification_attachments_multiple">(%1$d ekler)</string>
-    <string name="threads">Alt başlıklar</string>
-    <string name="view_threads">Alt başlıkları göster</string>
-    <string name="active_threads">Active threads</string>
-    <string name="archived_threads">Older threads</string>
 
 </resources>

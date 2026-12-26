@@ -21,9 +21,9 @@
 
     <ImageView
         android:id="@+id/itemImage"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
-        android:layout_marginRight="8dp"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginRight="12dp"
         android:src="@mipmap/ic_launcher" />
 
     <TextView

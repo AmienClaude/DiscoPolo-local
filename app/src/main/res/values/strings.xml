@@ -145,4 +145,9 @@
     <string name="call_reconnecting">Reconnecting…</string>
     <string name="call_on_hold">On hold</string>
     <string name="call_lost">Connection lost</string>
+    <string name="call_camera_on">Turn camera on</string>
+    <string name="call_camera_off">Turn camera off</string>
+    <string name="call_screen_on">Share screen</string>
+    <string name="call_screen_off">Stop sharing</string>
+    <string name="call_camera_switch">Switch camera</string>
 </resources>

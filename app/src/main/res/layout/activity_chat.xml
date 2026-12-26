@@ -61,27 +61,74 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@android:drawable/bottom_bar"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:padding="5dp">
+
+        <Button
+            android:id="@+id/attachButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/btn_attach"
+            android:contentDescription="+" />
+
+        <Button
+            android:id="@+id/gifButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginLeft="3dp"
+            android:layout_marginRight="3dp"
+            android:background="@drawable/btn_gif"
+            android:contentDescription="GIF" />
 
         <EditText
             android:id="@+id/messageComposer"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:background="@drawable/composer_background"
             android:hint="@string/msg_composer_hint"
             android:inputType="textAutoCorrect|textCapSentences|textMultiLine|textImeMultiLine"
             android:maxLength="2000"
             android:maxLines="4"
-            android:nextFocusRight="@+id/msgSend" />
+            android:minHeight="40dp"
+            android:paddingBottom="8dp"
+            android:paddingLeft="16dp"
+            android:paddingRight="16dp"
+            android:paddingTop="8dp"
+            android:textColor="?android:attr/textColorPrimary" />
+
+        <Button
+            android:id="@+id/emojiButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/btn_emoji"
+            android:contentDescription="Emoji" />
+
+        <Button
+            android:id="@+id/micButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginLeft="3dp"
+            android:layout_marginRight="3dp"
+            android:background="@drawable/btn_mic"
+            android:contentDescription="@string/call_unmute" />
 
         <Button
             android:id="@+id/sendButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/action_send" />
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginLeft="3dp"
+            android:layout_marginRight="3dp"
+            android:background="@drawable/btn_send"
+            android:contentDescription="@string/action_send" />
     </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/expressionPanel"
+        android:layout_width="match_parent"
+        android:layout_height="260dp"
+        android:orientation="vertical"
+        android:visibility="gone" />
 
 </LinearLayout>
