@@ -32,10 +32,6 @@ Discofi-Android is a new Discord client for legacy Android devices targeting ver
 * Unread indicator
 * Ping indicator
 * Notifications
-* Threads (WIP)
-* Forums (WIP)
-
-### Planned for later
 * Reactions
 * Sending attachments
 * QR login
@@ -43,6 +39,11 @@ Discofi-Android is a new Discord client for legacy Android devices targeting ver
 * User profiles
 * Member lists on servers and group DMs
 * Custom status
+* Profile editing
+
+### Planned for later
+* Threads
+* Forums
 * Voice chat
 * Native Holo UI on Android 4.x or higher
 
