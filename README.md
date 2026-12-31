@@ -1,55 +1,49 @@
-# Discofi
+# DiscoPolo
 
-**This repo is for the Android version. For the J2ME version, [go here](https://github.com/gtrxAC/Discofi).**
+Własny „Discord” dla znajomych. Jeden komputer jest hostem, reszta łączy się po jego IP.
 
-Discofi-Android is a new Discord client for legacy Android devices targeting versions under 5.0, currently in development. Its goal is to be an evolution of [Discord J2ME](https://github.com/gtrxAC/discord-j2me) and [Droidcord](https://github.com/leap0x7b/Droidcord) with a focus on proxyless connectivity, user-friendly UI, and maintainability.
+| Program | Gdzie | Do czego |
+|---|---|---|
+| **DiscoPolo Host** | komputer (Windows) | trzyma konta, serwery, wiadomości, pliki i rozmowy |
+| **DiscoPolo** | komputer (Windows) | czat, serwery, rozmowy głosowe |
+| **DiscoPolo (APK)** | Android 4.4.2 lub nowszy | to samo na telefonie |
 
-> [!IMPORTANT]
-> To avoid account restrictions, **use the "Direct" connection option and login with email and password whenever possible.** If you get a CAPTCHA when logging in, you may need to enable 2FA on your account and try the login again **while connected to a Wi-Fi network that you have previously used Discord on**.
-> 
-> Do **not** follow old Discord J2ME setup guides that ask you to get your token from browser dev tools.
+## Budowanie na GitHub
 
-### <div style="text-align: center;">[Download (Codeberg)](https://codeberg.org/gtrxAC/Discofi-Android/releases) - [Download (GitHub)](https://github.com/gtrxAC/Discofi-Android/releases/latest)</div>
-### <div style="text-align: center;">[Support Server](https://discord.gg/2GKuJjQagp) <small>(go to #discord-j2me-wap)</small></div>
+1. Załóż repozytorium i wgraj **całą** zawartość tego folderu (razem z ukrytym `.github`).
+2. Wejdź w **Actions** → **Build DiscoPolo** i poczekaj na zielony znaczek.
+3. Na dole strony pobierz: `DiscoPolo-Android`, `DiscoPolo-Windows`, `DiscoPolo-Host-Windows`.
 
-![](/img/screenshots.png)
+Paczki na Windows to foldery: rozpakuj całość i uruchom plik `.exe`.
 
-## Status
-### Working
-* Password/token login
-* Multiple accounts
-* Main menu with servers, DMs, and inbox
-* Channel list with categories
-* Chat screen with pagination, avatars, replies, timestamps
-* Sending messages and replies
-* Viewing attachments and embeds
-* Text formatting with [nnmarkdown](https://github.com/shinovon/nnmarkdown)
-* Emojis
-* Message editing and deleting
-* Jumping to replies
-* Gateway
-* Settings for theme, message count, etc.
-* Unread indicator
-* Ping indicator
-* Notifications
-* Reactions
-* Sending attachments
-* QR login
-* Pinned messages
-* User profiles
-* Member lists on servers and group DMs
-* Custom status
-* Profile editing
+## Jak zacząć
 
-### Planned for later
-* Threads
-* Forums
-* Voice chat
-* Native Holo UI on Android 4.x or higher
+1. Host uruchamia **DiscoPolo Host** → *Uruchom serwer*. Na zaporze Windows: *Zezwól*.
+2. Każdy uruchamia **DiscoPolo**, wpisuje IP hosta (port domyślny 8420), nick i hasło.
+   Nowy nick = nowe konto. Host też może używać aplikacji (IP: `127.0.0.1`).
+3. Pierwsza osoba jest właścicielem serwera „DiscoPolo”.
 
-### Not planned
-* Friend requests (unsafe)
-* Joining servers (unsafe)
+Na telefonie: **⋮** → utwórz serwer, dołącz, nowy kanał. Avatar i nick: w swoim profilu.
+Rozmowa: wejdź w kanał głosowy.
 
-## For developers
-The build system used is Gradle 4.9 on Java 8. Android Studio can be used for development though using an older version such as 3.0.1 (171.4443003) is recommended.
+## Przez internet
+
+W tej samej sieci Wi-Fi wystarczy lokalne IP. Spoza domu host musi przekierować w routerze
+port **TCP 8420** na swój komputer (lub wszyscy używają wspólnego VPN-a).
+
+## Bezpieczeństwo
+
+* Połączenie **nie jest szyfrowane**. Nie używaj haseł z innych serwisów.
+* Jeśli host jest dostępny z internetu, ustaw **hasło hosta**, żeby obcy nie zakładali kont.
+* Dane hosta są w folderze `DiscoPoloHost` w katalogu użytkownika. Rób kopię, jeśli są ważne.
+
+## Ograniczenia
+
+* Tylko głos: bez kamery i udostępniania ekranu.
+* APK jest w wersji testowej (debug). Przy aktualizacji z nowego builda może być trzeba
+  najpierw odinstalować starą aplikację (wiadomości zostają na hoście).
+
+## Licencja
+
+Aplikacja na Androida powstała z [Discofi-Android](https://github.com/gtrxAC/Discofi-Android)
+(MIT, © gtrxAC) — patrz `LICENSE`. Nie łączy się z serwerami Discorda.
