@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <ListView
+        android:id="@+id/messageList"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:divider="@android:color/transparent"
+        android:dividerHeight="0dp"
+        android:paddingBottom="2dp"
+        android:paddingTop="2dp"
+        android:stackFromBottom="true" />
+
+    <TextView
+        android:id="@+id/typingIndicator"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingBottom="4dp"
+        android:paddingLeft="4dp"
+        android:paddingRight="4dp"
+        android:textAppearance="?android:attr/textAppearanceSmall"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/replyPanel"
+        android:layout_width="fill_parent"
+        android:layout_height="46dp"
+        android:background="@android:drawable/bottom_bar"
+        android:gravity="center_vertical"
+        android:padding="5dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/replyTo"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="3dp"
+            android:layout_weight="1"
+            android:text="@string/reply_to"
+            android:textAppearance="?android:attr/textAppearance" />
+
+        <ToggleButton
+            android:id="@+id/pingToggle"
+            style="?android:attr/buttonStyleSmall"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textOff="@string/ping_off"
+            android:textOn="@string/ping_on" />
+
+        <ImageButton
+            android:id="@+id/cancelReply"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:src="@drawable/ic_btn_close_panel" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="5dp">
+
+        <Button
+            android:id="@+id/attachButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/btn_attach"
+            android:contentDescription="+" />
+
+        <Button
+            android:id="@+id/gifButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginLeft="3dp"
+            android:layout_marginRight="3dp"
+            android:background="@drawable/btn_gif"
+            android:contentDescription="GIF" />
+
+        <EditText
+            android:id="@+id/messageComposer"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/composer_background"
+            android:hint="@string/msg_composer_hint"
+            android:inputType="textAutoCorrect|textCapSentences|textMultiLine|textImeMultiLine"
+            android:maxLength="2000"
+            android:maxLines="4"
+            android:minHeight="40dp"
+            android:paddingBottom="8dp"
+            android:paddingLeft="16dp"
+            android:paddingRight="16dp"
+            android:paddingTop="8dp"
+            android:textColor="?android:attr/textColorPrimary" />
+
+        <Button
+            android:id="@+id/emojiButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/btn_emoji"
+            android:contentDescription="Emoji" />
+
+        <Button
+            android:id="@+id/micButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginLeft="3dp"
+            android:layout_marginRight="3dp"
+            android:background="@drawable/btn_mic"
+            android:contentDescription="@string/call_unmute" />
+
+        <Button
+            android:id="@+id/sendButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginLeft="3dp"
+            android:layout_marginRight="3dp"
+            android:background="@drawable/btn_send"
+            android:contentDescription="@string/action_send" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/expressionPanel"
+        android:layout_width="match_parent"
+        android:layout_height="260dp"
+        android:orientation="vertical"
+        android:visibility="gone" />
+
+</LinearLayout>

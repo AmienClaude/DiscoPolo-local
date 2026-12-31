@@ -1,0 +1,46 @@
+# Buduje aplikacje na Androida (APK) oraz programy na Windows.
+name: Build DiscoPolo
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  android:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-26" "build-tools;26.0.2" > /dev/null
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+      - run: bash gradlew assembleDebug --stacktrace
+      - run: cp app/build/outputs/apk/debug/*.apk DiscoPolo.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DiscoPolo-Android
+          path: DiscoPolo.apk
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build
+        shell: bash
+        run: bash pc/build.sh package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DiscoPolo-Windows
+          path: build/windows/DiscoPolo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DiscoPolo-Host-Windows
+          path: build/windows/DiscoPolo Host
